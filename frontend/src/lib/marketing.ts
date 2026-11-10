@@ -32,7 +32,7 @@ export const CAPABILITIES: Capability[] = [
     title: '已有的图，接着改',
     hint: '上传现有素材，用自然语言或直接调用工具调整明暗、裁剪、构图。',
     preview: 'edit',
-    ready: false,
+    ready: true,
   },
   {
     id: 'local',
@@ -40,7 +40,7 @@ export const CAPABILITIES: Capability[] = [
     title: '只改该改的那块',
     hint: '圈出要动的区域，其余像素保持原样 —— 换背景、去水印、补细节都用得上。',
     preview: 'local',
-    ready: false,
+    ready: true,
   },
   {
     id: 'batch',
@@ -48,7 +48,7 @@ export const CAPABILITIES: Capability[] = [
     title: '一套图铺满所有坑位',
     hint: '主图、详情页、信息流各要一份尺寸，一次导出，不用手动裁四遍。',
     preview: 'batch',
-    ready: false,
+    ready: true,
   },
 ]
 
