@@ -78,7 +78,7 @@ export default function GlobalTaskFloating() {
           ) : (
             <LoadingOutlined className="text-blue-600 text-sm" />
           )}
-          <span className="max-w-[120px] truncate">{activeTask.prompt || '生成任务'}</span>
+          <span className="max-w-30 truncate">{activeTask.prompt || '生成任务'}</span>
           <span className="font-semibold text-blue-600">
             {isSuccess ? '已完成' : `${progressPercent}%`}
           </span>
