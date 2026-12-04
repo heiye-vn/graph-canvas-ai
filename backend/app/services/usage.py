@@ -96,11 +96,13 @@ async def summary(
             tasks["cancelled"] += 1
 
         day = run.created_at.date().isoformat()
-        bucket = by_day.setdefault(day, {"succeeded": 0, "failed": 0})
+        bucket = by_day.setdefault(day, {"succeeded": 0, "failed": 0, "cancelled": 0})
         if run.status == SUCCEEDED:
             bucket["succeeded"] += 1
         elif run.status == FAILED:
             bucket["failed"] += 1
+        elif run.status == CANCELLED:
+            bucket["cancelled"] += 1
 
         if run.status == SUCCEEDED:
             start = run.started_at or run.created_at
@@ -193,7 +195,7 @@ async def summary(
     daily: list[DailyUsage] = []
     for offset in range(days - 1, -1, -1):
         day = (now.date() - timedelta(days=offset)).isoformat()
-        bucket = by_day.get(day, {"succeeded": 0, "failed": 0})
+        bucket = by_day.get(day, {"succeeded": 0, "failed": 0, "cancelled": 0})
         daily.append(DailyUsage(day=day, **bucket))
 
     ordered_tools = sorted(by_tool.items(), key=lambda item: item[1], reverse=True)

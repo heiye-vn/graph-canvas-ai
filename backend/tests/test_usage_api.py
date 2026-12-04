@@ -52,7 +52,10 @@ def test_usage_summary_empty(client: TestClient, user: dict):
 
     # 7 天必须一天不少，否则图表上会缺柱
     assert len(body["daily"]) == 7
-    assert all(item["succeeded"] == 0 and item["failed"] == 0 for item in body["daily"])
+    assert all(
+        item["succeeded"] == 0 and item["failed"] == 0 and item["cancelled"] == 0
+        for item in body["daily"]
+    )
     assert body["failures"] == []
 
     # token 只统计真实返回的 usage：空态必须是 0，且 by_day 同样按天补齐

@@ -23,6 +23,9 @@ class DailyUsage(BaseModel):
     day: str
     succeeded: int
     failed: int
+    # 用户自己取消的任务：既不算成功也不算失败，但**必须画进柱状图** ——
+    # 少了它，取消那天的柱高是 0，和「那天没发起过任务」分不清。
+    cancelled: int = 0
 
 
 class ToolUsage(BaseModel):

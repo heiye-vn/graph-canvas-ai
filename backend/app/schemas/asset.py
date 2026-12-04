@@ -25,6 +25,11 @@ class AssetOut(BaseModel):
 
 class AssetListResponse(BaseModel):
     items: list[AssetOut]
+    # 总数是**过滤后**的条数，不是本页条数：前端要靠它判断还有没有下一页，
+    # 也用它渲染 Tab 上的计数。缺了它，前端只能把 limit 调到无穷大来数数。
+    total: int = 0
+    limit: int | None = None
+    offset: int = 0
 
 
 class UploadTicketRequest(BaseModel):

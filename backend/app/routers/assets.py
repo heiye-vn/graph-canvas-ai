@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -91,11 +91,24 @@ async def confirm_upload(
 
 @router.get("", response_model=AssetListResponse)
 async def list_assets(
+    # 分页：素材库是「随手翻」的场景，默认 60 条够铺满 2560 宽的 8 列网格
+    # 好几屏；不传 limit 就是全量（老调用方与内部脚本不用改）。
+    limit: int | None = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    # image / export / mask / all；不传 = 不过滤
+    kind: str | None = Query(default=None, max_length=16),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> AssetListResponse:
-    items = await asset_service.list_assets(session, user.id)
-    return AssetListResponse(items=[asset_service.asset_to_out(a) for a in items])
+    items, total = await asset_service.list_assets(
+        session, user.id, limit=limit, offset=offset, kind=kind
+    )
+    return AssetListResponse(
+        items=[asset_service.asset_to_out(a) for a in items],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get("/{asset_id}", response_model=AssetOut)

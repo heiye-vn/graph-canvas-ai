@@ -13,7 +13,7 @@ import uuid
 
 from fastapi import HTTPException, status
 from PIL import Image
-from sqlalchemy import select, union_all
+from sqlalchemy import func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
@@ -192,11 +192,33 @@ def ensure_thumb(asset: Asset) -> str:
     return thumb_key
 
 
-async def list_assets(session: AsyncSession, user_id: uuid.UUID) -> list[Asset]:
-    result = await session.execute(
-        select(Asset).where(Asset.user_id == user_id).order_by(Asset.created_at.desc())
-    )
-    return list(result.scalars().all())
+async def list_assets(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    limit: int | None = None,
+    offset: int = 0,
+    kind: str | None = None,
+) -> tuple[list[Asset], int]:
+    """按创建时间倒序取本人素材，返回 (本页, 过滤后的总数)。
+
+    `kind` 的取值与前端 `kindOf` 对齐：
+      - image：kind="image"（**含**历史上把导出图错记成 image 的那些）
+      - export / mask：对应 kind
+      - all / None：不过滤
+    不按 kind 过滤时 `total` 是全量条数，前端「全部」Tab 直接用它。
+    """
+    stmt = select(Asset).where(Asset.user_id == user_id)
+    if kind and kind != "all":
+        stmt = stmt.where(Asset.kind == kind)
+    total = await session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    stmt = stmt.order_by(Asset.created_at.desc())
+    if offset:
+        stmt = stmt.offset(offset)
+    if limit is not None:
+        stmt = stmt.limit(limit)
+    result = await session.execute(stmt)
+    return list(result.scalars().all()), int(total)
 
 
 async def list_assets_by_ids(
