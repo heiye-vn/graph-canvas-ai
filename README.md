@@ -83,7 +83,7 @@ npm run dev                              # http://127.0.0.1:7401
 ```
 backend/    FastAPI：config（必填 fail-fast）/ db / routers / services / tools / agent / providers / tasks / eval
 frontend/   React 19：api / domain（画布领域层）/ layouts / hooks / components / pages
-docs/       开发计划、前端 UI/UX 分析报告、界面截图
+docs/       开发计划与界面截图
 ```
 
 ## 页面与流程
@@ -116,5 +116,4 @@ docs/       开发计划、前端 UI/UX 分析报告、界面截图
 ## 文档
 
 - [`docs/开发计划.md`](docs/开发计划.md) —— M0–M11 施工图，含每阶段验收标准与踩坑清单
-- [`docs/前端UI-UX分析报告.md`](docs/前端UI-UX分析报告.md) —— 前端布局 / 交互 / 样式体系审计与问题清单
 - [`backend/README.md`](backend/README.md) / [`frontend/README.md`](frontend/README.md) —— 各自的分层与命令
