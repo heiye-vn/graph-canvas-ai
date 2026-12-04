@@ -13,6 +13,8 @@ export interface DailyUsage {
   day: string
   succeeded: number
   failed: number
+  /** 用户自己取消的任务。旧后端没有这个字段，所以是可选的：读不到按 0 画 */
+  cancelled?: number
 }
 
 export interface ToolUsage {

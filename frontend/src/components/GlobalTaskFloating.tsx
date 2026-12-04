@@ -15,15 +15,17 @@ import {
   LoadingOutlined,
   UpOutlined,
 } from '@ant-design/icons'
-import { Button, message, Progress } from 'antd'
+import { App as AntdApp, Button, Popconfirm, Progress } from 'antd'
 
 import { useTaskStore } from '@/stores/taskStore'
-import { useRunStream } from '@/hooks/useRunStream'
+import { isStreamInterrupted, useRunStream } from '@/hooks/useRunStream'
+import { CANCELLING_LABEL, CANCEL_LABEL, useCancelRun } from '@/hooks/useCancelRun'
 import { isTerminalStatus, STATUS_LABEL } from '@/domain/events'
 
 export default function GlobalTaskFloating() {
   const navigate = useNavigate()
   const location = useLocation()
+  const { message } = AntdApp.useApp()
   const { activeTask, minimized, setMinimized, clearActiveTask } = useTaskStore()
 
   // 处于当前任务的候选页面时隐藏浮窗，避免与页面主体进度卡片重叠
@@ -33,6 +35,16 @@ export default function GlobalTaskFloating() {
 
   const stream = useRunStream(activeTask?.runId ?? null)
   const prevStatusRef = useRef<string | null>(null)
+
+  // 取消：以前浮窗只有「关闭」，那只是把挂件收起来 —— 任务在服务端继续跑、
+  // 产物照样落进素材库，用户以为取消了。
+  const cancel = useCancelRun({
+    onCancelled: () => {
+      message.info('已取消本次生成')
+      clearActiveTask()
+    },
+    onError: (error) => message.error(error.message || '取消失败，请稍后重试'),
+  })
 
   useEffect(() => {
     if (!activeTask?.runId) return
@@ -56,6 +68,9 @@ export default function GlobalTaskFloating() {
   const isFinished = isTerminalStatus(status)
   const isSuccess = status === 'succeeded'
   const isFailed = status === 'failed' || status === 'cancelled'
+  // 流断了但任务还没到终态：以前 status 兜底成 queued，浮窗会永远转圈。
+  // 候选页有 4 秒轮询兜底，所以这里可以直接把用户引过去，而不是假装还在推。
+  const interrupted = isStreamInterrupted(stream)
   const progressPercent = Math.min(100, Math.max(stream.progress, status === 'queued' ? 5 : 10))
 
   const handleOpenCandidates = () => {
@@ -64,25 +79,28 @@ export default function GlobalTaskFloating() {
 
   // 最小化胶囊状态
   if (minimized) {
+    // 入场动效用 index.css 里定义的 animate-float-in ——
+    // 原先写的 `animate-in fade-in slide-in-from-bottom-2` 来自 tailwindcss-animate 插件，
+    // 项目里没有装，那两组类从来就没生效过。
     return (
-      <div className="fixed bottom-6 right-6 z-50 animate-in fade-in slide-in-from-bottom-2 duration-200">
+      <div className="fixed bottom-6 right-6 z-50 animate-float-in">
         <button
           type="button"
           onClick={() => setMinimized(false)}
-          className="flex items-center gap-2.5 rounded-full border border-blue-200/80 bg-white/95 px-3.5 py-2 text-xs font-medium text-slate-700 shadow-lg backdrop-blur-md transition-all hover:border-blue-400 hover:shadow-xl cursor-pointer"
+          className="flex items-center gap-2.5 rounded-full border border-brand-200/80 bg-paper/95 px-3.5 py-2 text-xs font-medium text-ink-700 shadow-lg backdrop-blur-md transition-all hover:border-brand-400 hover:shadow-xl cursor-pointer"
         >
           {isSuccess ? (
-            <CheckCircleFilled className="text-emerald-500 text-sm" />
+            <CheckCircleFilled className="text-success text-sm" />
           ) : isFailed ? (
-            <span className="inline-block size-2 rounded-full bg-red-500" />
+            <span className="inline-block size-2 rounded-full bg-danger" />
           ) : (
-            <LoadingOutlined className="text-blue-600 text-sm" />
+            <LoadingOutlined className="text-brand text-sm" />
           )}
           <span className="max-w-30 truncate">{activeTask.prompt || '生成任务'}</span>
-          <span className="font-semibold text-blue-600">
+          <span className="font-semibold text-brand">
             {isSuccess ? '已完成' : `${progressPercent}%`}
           </span>
-          <UpOutlined className="text-[10px] text-slate-400" />
+          <UpOutlined className="text-xs text-muted" />
         </button>
       </div>
     )
@@ -90,24 +108,30 @@ export default function GlobalTaskFloating() {
 
   // 展开的现代任务卡片
   return (
-    <div className="fixed bottom-6 right-6 z-50 w-80 rounded-xl border border-slate-200/90 bg-white/95 p-4 shadow-xl backdrop-blur-md animate-in fade-in slide-in-from-bottom-3 duration-200">
+    <div className="fixed bottom-6 right-6 z-50 w-80 animate-float-in rounded-xl border border-line/90 bg-paper/95 p-4 shadow-xl backdrop-blur-md">
       {/* 头部标题与控制栏 */}
-      <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+      <div className="flex items-center justify-between pb-2 border-b border-soft">
         <div className="flex items-center gap-2">
           {isSuccess ? (
-            <CheckCircleFilled className="text-emerald-500 text-sm" />
+            <CheckCircleFilled className="text-success text-sm" />
           ) : isFailed ? (
-            <span className="size-2 rounded-full bg-red-500" />
+            <span className="size-2 rounded-full bg-danger" />
           ) : (
             <span className="relative flex size-2">
-              <span className="absolute inline-flex size-full animate-ping rounded-full bg-blue-400 opacity-75" />
-              <span className="relative inline-flex size-2 rounded-full bg-blue-600" />
+              <span className="absolute inline-flex size-full animate-ping rounded-full bg-brand-400 opacity-75" />
+              <span className="relative inline-flex size-2 rounded-full bg-brand" />
             </span>
           )}
-          <span className="text-xs font-semibold text-slate-800">
-            {isSuccess ? '生成完成' : isFailed ? '生成未成功' : '后台生成中'}
+          <span className="text-xs font-semibold text-ink-800">
+            {isSuccess
+              ? '生成完成'
+              : isFailed
+                ? '生成未成功'
+                : interrupted
+                  ? '进度连接已中断'
+                  : '后台生成中'}
           </span>
-          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 font-mono">
+          <span className="rounded bg-soft px-1.5 py-0.5 text-xs text-ink-600 font-mono">
             {STATUS_LABEL[status] ?? status}
           </span>
         </div>
@@ -117,15 +141,17 @@ export default function GlobalTaskFloating() {
             type="button"
             onClick={() => setMinimized(true)}
             title="最小化"
-            className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors cursor-pointer"
+            className="rounded p-1 text-muted hover:bg-soft hover:text-ink-600 transition-colors cursor-pointer"
           >
             <DownOutlined className="text-[10px]" />
           </button>
           <button
             type="button"
             onClick={clearActiveTask}
-            title="关闭浮窗"
-            className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors cursor-pointer"
+            // 任务还在跑时不能叫「关闭」：用户会以为任务停了。文案直接说清后果。
+            title={isFinished ? '关闭浮窗' : '隐藏浮窗（任务继续在后台生成）'}
+            aria-label={isFinished ? '关闭浮窗' : '隐藏浮窗，任务继续在后台生成'}
+            className="rounded p-1 text-muted hover:bg-soft hover:text-ink-600 transition-colors cursor-pointer"
           >
             <CloseOutlined className="text-[10px]" />
           </button>
@@ -134,14 +160,18 @@ export default function GlobalTaskFloating() {
 
       {/* 任务内容与进度 */}
       <div className="pt-3">
-        <p className="text-xs text-slate-600 line-clamp-2 m-0 mb-2 leading-relaxed">
+        <p className="text-xs text-ink-600 line-clamp-2 m-0 mb-2 leading-relaxed">
           {activeTask.prompt}
         </p>
 
         <div className="mb-2">
-          <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
-            <span>{stream.stage || (status === 'queued' ? '排队分配资源中…' : '正在渲染画面…')}</span>
-            <span className="font-semibold text-slate-700">{progressPercent}%</span>
+          <div className="flex items-center justify-between text-xs text-muted mb-1">
+            <span>
+              {interrupted
+                ? '任务可能仍在生成，打开候选页查看最新进度'
+                : stream.stage || (status === 'queued' ? '排队分配资源中…' : '正在渲染画面…')}
+            </span>
+            <span className="font-semibold text-ink-700">{progressPercent}%</span>
           </div>
           <Progress
             percent={progressPercent}
@@ -161,26 +191,42 @@ export default function GlobalTaskFloating() {
                 key={c.assetId}
                 src={c.url}
                 alt=""
-                className="size-8 rounded object-cover border border-slate-200"
+                className="size-8 rounded object-cover border border-line"
               />
             ))}
           </div>
         )}
 
         {/* 底部前往操作 */}
-        <div className="mt-3 flex items-center justify-between pt-2 border-t border-slate-100">
-          <span className="text-[10px] text-slate-400">
-            {isFinished ? '产物已就绪' : '切页面不影响进度'}
+        <div className="mt-3 flex items-center justify-between gap-2 pt-2 border-t border-soft">
+          <span className="text-xs text-muted">
+            {isFinished ? '产物已就绪' : interrupted ? '已停止实时推送' : '切页面不影响进度'}
           </span>
-          <Button
-            size="small"
-            type="primary"
-            onClick={handleOpenCandidates}
-            className="h-7! text-xs! rounded-md shadow-xs flex items-center gap-1"
-          >
-            <span>{isSuccess ? '查看候选图' : '查看实时进度'}</span>
-            <ArrowRightOutlined className="text-[10px]" />
-          </Button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {!isFinished && (
+              <Popconfirm
+                title="取消这次生成？"
+                description="任务会立即停止，已产出的图片保留。"
+                okText="取消生成"
+                cancelText="继续生成"
+                okButtonProps={{ danger: true }}
+                onConfirm={() => cancel.mutate(activeTask.runId)}
+              >
+                <Button size="small" danger loading={cancel.isPending} className="h-7! text-xs!">
+                  {cancel.isPending ? CANCELLING_LABEL : CANCEL_LABEL}
+                </Button>
+              </Popconfirm>
+            )}
+            <Button
+              size="small"
+              type="primary"
+              onClick={handleOpenCandidates}
+              className="h-7! text-xs! rounded-md shadow-xs flex items-center gap-1"
+            >
+              <span>{isSuccess ? '查看候选图' : '查看实时进度'}</span>
+              <ArrowRightOutlined className="text-[10px]" />
+            </Button>
+          </div>
         </div>
       </div>
     </div>

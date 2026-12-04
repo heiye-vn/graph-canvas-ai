@@ -36,7 +36,9 @@ vi.mock('@tanstack/react-query', () => ({
   },
 }))
 vi.mock('antd', () => ({ Alert: 'alert', Button: 'button', Checkbox: 'checkbox', Select: 'select', Skeleton: 'skeleton', Result: 'result',
-  Empty: Object.assign('empty', { PRESENTED_IMAGE_SIMPLE: '' }), message: { success: fixture.success, error: fixture.error } }))
+  Empty: Object.assign('empty', { PRESENTED_IMAGE_SIMPLE: '' }), message: { success: fixture.success, error: fixture.error },
+  // App.useApp() 与静态 API 指向同一组 mock，断言不用改
+  App: { useApp: () => ({ message: { success: fixture.success, error: fixture.error } }) } }))
 vi.mock('@/domain/layerDoc', () => ({ topmostVisibleImageLayer: () => null }))
 vi.mock('@/api/exports', () => ({ DELIVERY_RATIOS: ['1:1', '4:5', '9:16'], RATIO_SIZES: {}, createExportSizes: vi.fn(), downloadExportZip: vi.fn() }))
 

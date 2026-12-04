@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { Button } from 'antd'
 
 import BrandMark from '@/components/BrandMark'
-import { APP_TAGLINE } from '@/lib/brand'
+import { APP_NAME } from '@/lib/brand'
 import { useAuthStore } from '@/stores/authStore'
 
 /**
@@ -29,8 +29,11 @@ export default function LandingFooter() {
     <footer className="border-line bg-paper border-t py-8">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-8">
         <BrandMark />
-        <p className="text-faint text-xs">{APP_TAGLINE}</p>
-        <nav className="flex items-center">
+        {/* tagline 在同一页已经出现 4 次，页脚这一格放版权更有用 */}
+        <p className="text-muted text-xs">
+          © {new Date().getFullYear()} {APP_NAME} AI
+        </p>
+        <nav className="flex items-center" aria-label="页脚导航">
           {links.map((link) => (
             <Link key={link.to} to={link.to}>
               <Button type="link" size="small">

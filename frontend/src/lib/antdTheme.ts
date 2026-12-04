@@ -68,7 +68,12 @@ export const antdTheme: ThemeConfig = {
   },
 }
 
-/** 强调色主题 */
+/**
+ * 强调色主题（粉色 #ec4899）。
+ *
+ * ⚠️ 只能用于**非 CTA 的点缀**（标签、装饰）。白字在粉色上只有 3.53:1，
+ * 达不到 AA 的 4.5:1 —— 曾经落地页的「打开工作台」用它做主 CTA，已改回品牌蓝。
+ */
 export const accentTheme: ThemeConfig = {
   token: { colorPrimary: ACCENT, colorTextLightSolid: '#ffffff' },
 }

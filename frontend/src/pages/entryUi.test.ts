@@ -32,6 +32,15 @@ vi.mock('react-router-dom', () => ({
 }))
 vi.mock('@tanstack/react-query', () => ({
   useQuery: () => ({ ...fixture.query, refetch: fixture.refetch }),
+  // 素材库走分页：失败态与重试由 useInfiniteQuery 提供，语义与 useQuery 相同
+  // （isError / error / refetch），所以共用同一份 fixture。
+  useInfiniteQuery: () => ({
+    ...fixture.query,
+    refetch: fixture.refetch,
+    fetchNextPage: vi.fn(),
+    hasNextPage: false,
+    isFetchingNextPage: false,
+  }),
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
   useMutation: () => ({ mutate: fixture.mutate, isPending: false }),
 }))
@@ -59,14 +68,17 @@ vi.mock('@/stores/taskStore', () => ({
     },
   ),
 }))
-vi.mock('@/hooks/useCreateSession', () => ({ useCreateSessionAndEdit: () => ({ mutate: vi.fn() }) }))
+vi.mock('@/hooks/useCreateSession', () => ({ useCreateSessionAndEdit: () => ({ mutate: vi.fn(), isPending: false }) }))
 vi.mock('@/hooks/useRunStream', () => ({ useRunStream: () => ({}) }))
 vi.mock('@/hooks/useCotStream', () => ({ useCotStream: () => ({}) }))
 vi.mock('antd', () => ({
   Alert: 'alert', Button: 'button', Input: Object.assign('input', { TextArea: 'textarea', Password: 'password' }),
   Popconfirm: 'popconfirm', Popover: 'popover', Tag: 'tag', Spin: 'spin',
-  Form: Object.assign('form', { useForm: () => [{}], Item: 'item' }),
+  Form: Object.assign('form', { useForm: () => [{ resetFields: vi.fn() }], Item: 'item' }),
   Typography: { Text: 'text' }, Modal: 'modal', Empty: 'empty', Collapse: 'collapse',
+  // App.useApp() 取的是 context 里的实例；mock 成和静态 API 同一个对象，
+  // 断言不用改，语义仍然是「错误经 message.error 弹出」
+  App: { useApp: () => ({ message: fixture.message }) },
   message: fixture.message,
 }))
 
@@ -149,6 +161,26 @@ describe('入口状态接力', () => {
     fixture.auth.signIn.mockRejectedValueOnce(new ApiError(401, 'Unauthorized'))
     await formElement!.props.onFinish({ email: 'user@example.com', password: 'password' })
     expect(fixture.message.error).toHaveBeenCalledWith('账号或密码错误，请核对后重试')
+
+    // 422：FastAPI 的 detail 是数组，client.ts 取不到可读文案，绝不能把「请求失败（422）」吐给用户
+    fixture.auth.signIn.mockRejectedValueOnce(new ApiError(422, '请求失败（422）', [{ loc: ['body', 'password'], msg: 'too long' }]))
+    await formElement!.props.onFinish({ email: 'user@example.com', password: 'x'.repeat(200) })
+    expect(fixture.message.error).toHaveBeenCalledWith('请检查邮箱格式和密码长度后重试')
+    expect(fixture.message.error).not.toHaveBeenCalledWith('请求失败（422）')
+
+    // 429：限流也要说人话
+    fixture.auth.signIn.mockRejectedValueOnce(new ApiError(429, '请求失败（429）'))
+    await formElement!.props.onFinish({ email: 'user@example.com', password: 'password' })
+    expect(fixture.message.error).toHaveBeenCalledWith('尝试过于频繁，请稍后再试')
+  })
+
+  it('密码字段带 8–128 位校验与 maxLength，与后端 schemas/auth.py 一致', () => {
+    const tree = render(LoginPage)
+    const password = nodes(tree).find((element) => String(element.type) === 'password')!
+    expect(password.props.maxLength).toBe(128)
+    // 登录态只有 required + max；注册态额外要求至少 8 位
+    const rules = nodes(tree).filter((element) => String(element.type) === 'item' && element.props.name === 'password')[0].props.rules as { max?: number; min?: number }[]
+    expect(rules.some((rule) => rule.max === 128)).toBe(true)
   })
 
   it('首页 prompt 只填入不自动生成，并 replace 消费 state、保留其他 state', () => {

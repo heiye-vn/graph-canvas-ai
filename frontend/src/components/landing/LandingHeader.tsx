@@ -16,8 +16,8 @@ export default function LandingHeader() {
           <BrandMark />
         </Link>
 
-        <nav className="flex items-center gap-2">
-          <span className="text-faint mr-2 hidden text-xs sm:inline">{APP_TAGLINE}</span>
+        <nav className="flex items-center gap-2" aria-label="主导航">
+          <span className="text-muted mr-2 hidden text-xs sm:inline">{APP_TAGLINE}</span>
           {user ? (
             <Link to="/create">
               <Button type="primary">进入工作台</Button>

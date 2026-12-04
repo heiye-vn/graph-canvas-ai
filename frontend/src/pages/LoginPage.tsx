@@ -1,27 +1,27 @@
 /**
  * 登录 / 注册页。
  *
- * 布局刻意做成「页面级留白 + 一张大圆角卡片」：
- *   左上角「返回首页」承担导航，卡片里只留必须的元素（品牌标识、大标题、两个字段、
- *   一个主按钮、一条切换入口）。不做 tab 切换器 —— 登录/注册的切换
- *   用底部一行文字链接就够，少一个控件少一分视觉负担。
+ * 布局是**左右两栏**：左栏品牌区（logo、slogan、能力清单、三档交付尺寸），
+ * 右栏表单。两页都保留但职责不同 —— 落地页是给未登录访客的销售页，这里是
+ * 「已经决定要进来了」的人看的入口：不需要再讲一遍流程，但得让人确认
+ * 「我进的是那个产品」而不是一张孤零零的表单卡片。
  *
- * 主按钮用深色而不是品牌色：卡片里唯一的品牌色块留给品牌标识，
- * 按钮保持中性深色，和落地页 CTA 区分出层级。深色主色是**局部覆盖**
- * （见下方包住提交按钮的 ConfigProvider），不动全局 token。
+ * 窄屏（<1024px）下左栏收起，只留表单：品牌区是加分项，不是登录的必要条件，
+ * 不该在小屏上把表单挤到首屏以下。
  *
  * 表单校验交给 antd Form 而不是原生 required：原生气泡是浏览器自绘的，
  * 样式不受主题控制，报错位置和文案也和组件库的其余部分对不齐。
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
-import { Button, Form, Input, message } from 'antd'
-import { ArrowLeftOutlined, LockOutlined, MailOutlined } from '@ant-design/icons'
+import { App as AntdApp, Button, Form, Input } from 'antd'
+import { ArrowLeftOutlined, CheckOutlined, LockOutlined, MailOutlined } from '@ant-design/icons'
 
 import { ApiError } from '@/api/client'
-import BrandMark from '@/components/BrandMark'
-import { APP_TAGLINE } from '@/lib/brand'
+import BrandMark, { BrandLogoIcon } from '@/components/BrandMark'
+import { APP_NAME, APP_TAGLINE } from '@/lib/brand'
+import { CAPABILITIES, DELIVERY_RATIOS } from '@/lib/marketing'
 import { useAuthStore } from '@/stores/authStore'
 
 
@@ -37,6 +37,9 @@ interface LoginForm {
   password: string
 }
 
+/** 后端 `schemas/auth.py` 的密码上限：前端先拦住，别让用户撞 422 才知道 */
+const PASSWORD_MAX = 128
+
 /** 友好化错误提示文案，避免向用户直接暴露 500 等晦涩的技术状态码 */
 function formatAuthError(err: unknown, mode: 'login' | 'register'): string {
   if (err instanceof ApiError) {
@@ -45,6 +48,15 @@ function formatAuthError(err: unknown, mode: 'login' | 'register'): string {
     }
     if (err.status === 409) {
       return '该邮箱已被注册，请直接登录'
+    }
+    if (err.status === 422) {
+      // FastAPI 的 422 detail 是数组，client.ts 取不到可读文案，落到这里统一兜住
+      return mode === 'register'
+        ? `请检查邮箱格式，密码需 8–${PASSWORD_MAX} 位`
+        : '请检查邮箱格式和密码长度后重试'
+    }
+    if (err.status === 429) {
+      return '尝试过于频繁，请稍后再试'
     }
     if (err.status >= 500) {
       return '服务器开小差了，请稍后重试'
@@ -65,9 +77,83 @@ function formatAuthError(err: unknown, mode: 'login' | 'register'): string {
   return mode === 'login' ? '登录失败，请稍后重试' : '注册失败，请稍后重试'
 }
 
+/** 左栏品牌区：只讲「是什么 / 能干什么」，不重复落地页的流程与示意图。 */
+function BrandPanel() {
+  return (
+    <aside
+      aria-label="产品介绍"
+      className="bg-dark relative hidden overflow-hidden px-14 py-12 text-paper lg:flex lg:w-[46%] lg:shrink-0 lg:flex-col lg:justify-between xl:px-20"
+    >
+      {/* 品牌柔光：深色底上给一层方向感，避免整块死黑 */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -top-32 -left-24 size-[520px] rounded-full opacity-30"
+        style={{ background: 'radial-gradient(circle, #2563eb 0%, transparent 70%)' }}
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -right-32 -bottom-40 size-[460px] rounded-full opacity-20"
+        style={{ background: 'radial-gradient(circle, #ec4899 0%, transparent 70%)' }}
+      />
+
+      {/* 上下两块由 justify-between 推到两端：logo 贴顶、能力清单贴底，
+          中间的留白是有意的编辑式排版，不塞内容进去凑满。 */}
+      <div className="relative">
+        <BrandMark className="[&_span]:text-paper" />
+        <p className="mt-10 max-w-md text-3xl leading-snug font-medium tracking-tight xl:text-4xl">
+          {APP_TAGLINE}
+        </p>
+        <p className="mt-4 max-w-md text-sm leading-relaxed text-paper/70">
+          不用在参数面板里试半天。把想要的效果说清楚，剩下的交给 {APP_NAME}：出候选、挑图、精修，一直到导出能直接上架的物料。
+        </p>
+      </div>
+
+      <div className="relative">
+        <ul className="m-0 max-w-md list-none space-y-3 p-0">
+          {CAPABILITIES.map((capability) => (
+            <li key={capability.id} className="flex items-start gap-3">
+              <span
+                aria-hidden
+                className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper"
+              >
+                <CheckOutlined className="text-[10px]" />
+              </span>
+              <span className="text-sm leading-relaxed text-paper/85">
+                <strong className="font-medium text-paper">{capability.label}</strong>
+                <span className="text-paper/60"> · </span>
+                {capability.title}
+              </span>
+            </li>
+          ))}
+        </ul>
+
+        <dl className="mt-10 flex flex-wrap gap-x-8 gap-y-3">
+          {DELIVERY_RATIOS.map((ratio) => (
+            <div key={ratio.label} className="border-l-2 border-paper/20 pl-3">
+              <dt className="font-mono text-sm text-paper">{ratio.label}</dt>
+              <dd className="m-0 text-xs text-paper/60">{ratio.usage}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </aside>
+  )
+}
+
+/** 窄屏顶部的品牌条：左栏收起后仍要让人一眼认得出是哪个产品。 */
+function CompactBrand() {
+  return (
+    <div className="mb-6 flex flex-col items-center lg:hidden">
+      <BrandLogoIcon size={40} />
+      <p className="text-muted mt-2.5 mb-0 text-xs">{APP_TAGLINE}</p>
+    </div>
+  )
+}
+
 export default function LoginPage() {
   const location = useLocation()
   const { user, loading, signIn, signUp } = useAuthStore()
+  const { message } = AntdApp.useApp()
 
   const state = location.state as LoginLocationState | null
   const requestedNext = state?.next
@@ -82,10 +168,14 @@ export default function LoginPage() {
   const [mode, setMode] = useState<'login' | 'register'>('login')
   const [submitting, setSubmitting] = useState(false)
 
+  useEffect(() => {
+    document.title = `${mode === 'login' ? '登录' : '注册'} · ${APP_NAME} AI`
+  }, [mode])
+
   // bootstrap 还没跑完先不渲染表单，避免已登录用户看到登录页闪一下
   if (loading) {
     return (
-      <div className="flex min-h-full items-center justify-center">
+      <div className="bg-canvas flex min-h-full items-center justify-center">
         <span className="text-muted text-sm">加载中…</span>
       </div>
     )
@@ -111,35 +201,41 @@ export default function LoginPage() {
     }
   }
 
+  /**
+   * 切换登录/注册时清掉上一模式留下的校验报错。
+   *
+   * 不清的话：登录态空提交留下的「请输入密码」会跟着进注册态，而注册态的
+   * 「至少 8 位」规则要等下次输入才生效 —— 用户看到的报错和当前模式对不上。
+   */
   function toggleMode() {
+    form.resetFields()
     setMode(mode === 'login' ? 'register' : 'login')
   }
 
   return (
-    <div className="relative flex min-h-full flex-col justify-center overflow-hidden bg-slate-50 px-6 py-12">
-      {/* 顶部品牌柔光：门面页别一片素灰 */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(37,99,235,0.10),transparent_55%)]"
-      />
-      <div className="relative mx-auto w-full max-w-sm">
-        <div className="mb-4">
-          <Link to="/">
-            <Button type="text" size="small" icon={<ArrowLeftOutlined />} className="text-slate-500 hover:text-slate-800">
-              返回首页
-            </Button>
-          </Link>
-        </div>
+    <div className="bg-canvas relative flex min-h-full">
+      <BrandPanel />
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-8 shadow-md">
-          <div className="flex justify-center mb-2">
-            <BrandMark />
+      <main className="relative flex min-w-0 flex-1 flex-col justify-center px-6 py-12 sm:px-10">
+        <div className="mx-auto w-full max-w-sm">
+          <div className="mb-6">
+            {/* 只用 Link，不用 <Link><Button/></Link>：那会让一个控件占两个 Tab 停靠点
+                （a 和 button 都可聚焦），键盘用户要按两次才能到邮箱框。 */}
+            <Link
+              to="/"
+              className="text-muted hover:text-ink focus-visible:outline-brand inline-flex items-center gap-1.5 rounded-control text-sm no-underline transition-colors focus-visible:outline-2 focus-visible:outline-offset-2"
+            >
+              <ArrowLeftOutlined className="text-xs" aria-hidden />
+              返回首页
+            </Link>
           </div>
 
-          <h1 className="text-center text-xl font-bold tracking-tight text-slate-900 mt-4">
+          <CompactBrand />
+
+          <h1 className="text-ink m-0 text-center text-xl font-bold tracking-tight lg:text-left">
             {mode === 'login' ? '登录工作台' : '开启创作之旅'}
           </h1>
-          <p className="text-center text-xs text-slate-500 mt-1 mb-6">
+          <p className="text-muted mt-1 mb-6 text-center text-xs lg:text-left">
             多图层 AI 图像生成与微调平台
           </p>
 
@@ -152,7 +248,7 @@ export default function LoginPage() {
           >
             <Form.Item
               name="email"
-              label={<span className="text-xs font-medium text-slate-700">工作邮箱</span>}
+              label={<span className="text-ink text-xs font-medium">工作邮箱</span>}
               rules={[
                 { required: true, message: '请输入邮箱' },
                 { type: 'email', message: '邮箱格式不正确' },
@@ -160,29 +256,31 @@ export default function LoginPage() {
               className="mb-3.5!"
             >
               <Input
-                prefix={<MailOutlined className="text-slate-400 text-xs" />}
+                prefix={<MailOutlined className="text-faint text-xs" />}
                 placeholder="you@example.com"
                 autoComplete="email"
-                className="rounded-md!"
+                className="rounded-control!"
               />
             </Form.Item>
 
             <Form.Item
               name="password"
-              label={<span className="text-xs font-medium text-slate-700">账号密码</span>}
+              label={<span className="text-ink text-xs font-medium">账号密码</span>}
               rules={[
                 { required: true, message: '请输入密码' },
                 ...(mode === 'register'
                   ? [{ min: 8, message: '密码至少 8 位' } as const]
                   : []),
+                { max: PASSWORD_MAX, message: `密码最长 ${PASSWORD_MAX} 位` },
               ]}
               className="mb-5!"
             >
               <Input.Password
-                prefix={<LockOutlined className="text-slate-400 text-xs" />}
+                prefix={<LockOutlined className="text-faint text-xs" />}
                 placeholder={mode === 'register' ? '至少 8 位字符' : '输入您的密码'}
                 autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                className="rounded-md!"
+                maxLength={PASSWORD_MAX}
+                className="rounded-control!"
               />
             </Form.Item>
 
@@ -191,27 +289,24 @@ export default function LoginPage() {
               type="primary"
               htmlType="submit"
               loading={submitting}
-              className="rounded-md! h-9! text-xs! font-semibold"
+              className="h-9! text-xs! font-semibold"
             >
               {mode === 'login' ? '登 录' : '创建新账号'}
             </Button>
           </Form>
 
-          <div className="mt-6 text-center text-xs text-slate-500 pt-4 border-t border-slate-100">
+          <div className="border-line text-muted mt-6 border-t pt-4 text-center text-xs">
             <span>{mode === 'login' ? '还没有账号？' : '已有账号？'}</span>
             <button
               type="button"
               onClick={toggleMode}
-              className="ml-1.5 text-blue-600 hover:text-blue-700 font-semibold cursor-pointer underline-offset-2 hover:underline"
+              className="text-brand hover:text-brand-strong ml-1.5 cursor-pointer font-semibold underline-offset-2 hover:underline"
             >
               {mode === 'login' ? '免费注册' : '返回登录'}
             </button>
           </div>
         </div>
-
-        <p className="mt-6 text-center text-[11px] text-slate-400 font-mono">{APP_TAGLINE}</p>
-      </div>
+      </main>
     </div>
   )
 }
-

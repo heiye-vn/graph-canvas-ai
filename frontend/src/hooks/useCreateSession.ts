@@ -6,6 +6,7 @@
  */
 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { App as AntdApp } from 'antd'
 import { useNavigate } from 'react-router-dom'
 
 import { createSession } from '@/api/sessions'
@@ -14,6 +15,7 @@ import type { SessionOut } from '@/api/sessions'
 export function useCreateSessionAndEdit() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const { message } = AntdApp.useApp()
 
   return useMutation<SessionOut, Error, { asset_ids: string[]; title?: string }>({
     mutationFn: (payload) => createSession(payload),
@@ -22,6 +24,11 @@ export function useCreateSessionAndEdit() {
       queryClient.invalidateQueries({ queryKey: ['sessions'] })
       // 跳到带 session id 的编辑页：可刷新、可分享
       navigate(`/editor/${session.id}`)
+    },
+    // 这条路径以前只有 onSuccess：创建失败时按钮 loading 结束、无任何提示，用户只会
+    // 反复点击（可能连开多个会话）。错误提示收在这里，五个调用处不用各写一遍。
+    onError: (error) => {
+      message.error(error.message || '创建编辑会话失败，请稍后重试')
     },
   })
 }

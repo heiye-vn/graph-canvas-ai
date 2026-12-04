@@ -6,27 +6,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Popconfirm, Spin } from 'antd'
-import {
-  DeleteOutlined,
-  DownOutlined,
-  InboxOutlined,
-  LoadingOutlined,
-  PictureOutlined,
-  RightOutlined,
-  ThunderboltOutlined,
-  UpOutlined,
-} from '@ant-design/icons'
+import { Alert, Button, Spin } from 'antd'
+import { InboxOutlined, ThunderboltOutlined } from '@ant-design/icons'
 
-import {
-  SIZE_PRESETS,
-  createTextToImage,
-  deleteRun,
-  listRunAssets,
-  listRuns,
-} from '@/api/runs'
+import { SIZE_PRESETS, createTextToImage, listRuns } from '@/api/runs'
 import type { RunOut } from '@/api/runs'
 import { useCreateSessionAndEdit } from '@/hooks/useCreateSession'
+import RunHistoryItem from '@/components/RunHistoryItem'
 import { uploadAsset } from '@/domain/upload'
 import { useTaskStore } from '@/stores/taskStore'
 
@@ -77,16 +63,6 @@ const INSPIRATION_PRESETS = [
 ]
 
 /** 格式化日期：例如 08/31 14:18 */
-function formatRunTime(isoString?: string) {
-  if (!isoString) return ''
-  const date = new Date(isoString)
-  if (isNaN(date.getTime())) return ''
-  const mm = String(date.getMonth() + 1).padStart(2, '0')
-  const dd = String(date.getDate()).padStart(2, '0')
-  const hh = String(date.getHours()).padStart(2, '0')
-  const min = String(date.getMinutes()).padStart(2, '0')
-  return `${mm}/${dd} ${hh}:${min}`
-}
 
 /** 现代原生受控拖拽上传区域，消除任何第三方封装层级带来的样式错乱 */
 function ImageDropzone({
@@ -118,8 +94,8 @@ function ImageDropzone({
       onClick={() => fileInputRef.current?.click()}
       className={`relative rounded-2xl border-2 border-dashed p-7 text-center transition-all cursor-pointer select-none ${
         isDragOver
-          ? 'border-blue-500 bg-blue-50/40 shadow-xs'
-          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/40'
+          ? 'border-brand-500 bg-brand-soft/40 shadow-xs'
+          : 'border-line bg-paper hover:border-line-strong hover:bg-canvas/40'
       }`}
     >
       <input
@@ -137,248 +113,15 @@ function ImageDropzone({
         {isUploading ? (
           <Spin size="small" />
         ) : (
-          <InboxOutlined className="text-2xl text-slate-400 mb-1" />
+          <InboxOutlined className="text-2xl text-muted mb-1" />
         )}
-        <p className="text-slate-800 text-sm font-medium m-0 mt-1">
+        <p className="text-ink-800 text-sm font-medium m-0 mt-1">
           拖入图片，或点击选择
         </p>
-        <p className="text-slate-400 mt-1 text-xs m-0">
+        <p className="text-muted mt-1 text-xs m-0">
           JPG / PNG / WebP，单张不超过 20 MB
         </p>
       </div>
-    </div>
-  )
-}
-
-/** 单条生图历史任务卡片 */
-function RunHistoryItem({
-  run,
-  onDeleted,
-}: {
-  run: RunOut
-  onDeleted: () => void
-}) {
-  const [expanded, setExpanded] = useState(false)
-  const navigate = useNavigate()
-  const openEditor = useCreateSessionAndEdit()
-
-  const isActive = run.status === 'queued' || run.status === 'running'
-  const isFailed = run.status === 'failed' || run.status === 'cancelled'
-
-  // 展开时才拉取该任务产出的候选图片列表（仅已完成的任务需要）
-  const assetsQuery = useQuery({
-    queryKey: ['run-assets', run.id],
-    queryFn: () => listRunAssets(run.id),
-    enabled: expanded && !isActive,
-  })
-
-  const deleteMutation = useMutation({
-    mutationFn: () => deleteRun(run.id),
-    onSuccess: onDeleted,
-  })
-
-  const promptText = (run.params?.prompt as string) || '无提示词描述'
-  const count =
-    (run.result?.asset_ids as string[])?.length ||
-    (run.params?.n as number) ||
-    1
-  const timeStr = formatRunTime(run.created_at)
-
-  const handleCardClick = () => {
-    if (isActive) {
-      navigate(`/candidates/${run.id}`)
-    } else {
-      setExpanded(!expanded)
-    }
-  }
-
-  return (
-    <div
-      className={`rounded-xl border bg-white transition-all overflow-hidden ${
-        isActive
-          ? 'border-blue-300 shadow-xs ring-1 ring-blue-100 hover:border-blue-400'
-          : 'border-slate-200/90 hover:border-slate-300 hover:shadow-2xs'
-      }`}
-    >
-      <div className="flex items-center justify-between p-3.5 gap-4 select-none">
-        {/* 左侧可点击区域：封面、提示词与信息 */}
-        <div
-          className="flex items-center gap-3.5 min-w-0 flex-1 cursor-pointer"
-          onClick={handleCardClick}
-        >
-          {/* 封面缩略图 */}
-          <div
-            className={`size-12 rounded-lg overflow-hidden shrink-0 border flex items-center justify-center ${
-              isActive
-                ? 'bg-blue-50/80 border-blue-200'
-                : 'bg-slate-100 border-slate-200/60'
-            }`}
-          >
-            {isActive ? (
-              <LoadingOutlined className="text-blue-600 text-lg" />
-            ) : run.cover_url ? (
-              <img src={run.cover_url} alt="" className="size-full object-cover" />
-            ) : (
-              <PictureOutlined className="text-slate-400 text-lg" />
-            )}
-          </div>
-          {/* 提示词标题与元信息 */}
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-slate-900 truncate m-0 leading-snug">
-                {promptText}
-              </h3>
-              {isActive && (
-                <span className="rounded bg-blue-100/80 text-blue-700 px-1.5 py-0.2 text-[10px] font-semibold shrink-0 animate-pulse">
-                  {run.status === 'queued' ? '排队中' : `生成中 ${run.progress}%`}
-                </span>
-              )}
-              {isFailed && (
-                <span className="rounded bg-red-100/80 text-red-700 px-1.5 py-0.2 text-[10px] font-semibold shrink-0">
-                  生成失败
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-slate-400 m-0 mt-1 flex items-center gap-1.5">
-              <span>{count} 张</span>
-              {timeStr && (
-                <>
-                  <span>·</span>
-                  <span>{timeStr}</span>
-                </>
-              )}
-              {isActive && (
-                <>
-                  <span>·</span>
-                  <span className="text-blue-600 font-medium">点击返回实时进度</span>
-                </>
-              )}
-            </p>
-          </div>
-        </div>
-
-        {/* 右侧操作按钮组：阻止事件冒泡到展开逻辑 */}
-        <div
-          className="flex items-center gap-2 shrink-0"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <Popconfirm
-            title="删除历史任务"
-            description="确定要删除这条生成历史记录吗？"
-            okText="删除"
-            cancelText="取消"
-            okButtonProps={{ danger: true, size: 'small' }}
-            cancelButtonProps={{ size: 'small' }}
-            onConfirm={(e) => {
-              e?.stopPropagation()
-              deleteMutation.mutate()
-            }}
-            onCancel={(e) => {
-              e?.stopPropagation()
-            }}
-          >
-            <button
-              type="button"
-              onClick={(e) => e.stopPropagation()}
-              title="删除任务记录"
-              className="text-slate-400 hover:text-red-500 p-1.5 rounded hover:bg-red-50 transition-colors cursor-pointer"
-            >
-              <DeleteOutlined className="text-xs" />
-            </button>
-          </Popconfirm>
-
-          {isActive ? (
-            <button
-              type="button"
-              onClick={() => navigate(`/candidates/${run.id}`)}
-              className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 font-medium px-2 py-1 rounded bg-blue-50/60 hover:bg-blue-100/60 transition-colors cursor-pointer"
-            >
-              <span>查看进度</span>
-              <RightOutlined className="text-[9px]" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                setExpanded(!expanded)
-              }}
-              className="flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800 font-medium px-2 py-1 rounded hover:bg-slate-100 transition-colors cursor-pointer"
-            >
-              {expanded ? (
-                <>
-                  <span>收起</span>
-                  <UpOutlined className="text-[10px]" />
-                </>
-              ) : (
-                <>
-                  <span>展开</span>
-                  <DownOutlined className="text-[10px]" />
-                </>
-              )}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* 展开的候选图片网格 */}
-      {expanded && (
-        <div className="border-t border-slate-100 bg-slate-50/60 p-4 pt-3.5">
-          {assetsQuery.isLoading ? (
-            <div className="flex justify-center py-4">
-              <Spin size="small" />
-            </div>
-          ) : assetsQuery.isError ? (
-            <Alert type="error" showIcon message="任务素材加载失败"
-              description={assetsQuery.error.message}
-              action={<Button size="small" onClick={() => void assetsQuery.refetch()}>重试</Button>}
-            />
-          ) : assetsQuery.data && assetsQuery.data.length > 0 ? (
-            <div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {assetsQuery.data.map((asset) => (
-                  <div
-                    key={asset.id}
-                    className="group relative rounded-lg border border-slate-200 bg-white overflow-hidden shadow-2xs"
-                  >
-                    <img src={asset.url} alt="" className="w-full aspect-square object-cover" />
-                    <div className="absolute inset-0 bg-slate-900/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center p-2">
-                      <Button
-                        size="small"
-                        type="primary"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          openEditor.mutate({
-                            asset_ids: [asset.id],
-                            title: `编辑 · ${promptText.slice(0, 15)}...`,
-                          })
-                        }}
-                        className="text-xs!"
-                      >
-                        编辑图层
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-3 flex justify-end">
-                <Button
-                  size="small"
-                  type="link"
-                  onClick={() => navigate(`/candidates/${run.id}`)}
-                  className="text-xs text-blue-600 p-0 font-medium hover:text-blue-700"
-                >
-                  进入候选页全部精修 →
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="py-2.5 text-center">
-              <p className="text-xs text-slate-400 m-0">该任务生成的图片此前已在素材库中被删除</p>
-            </div>
-          )}
-        </div>
-      )}
     </div>
   )
 }
@@ -419,7 +162,9 @@ export default function CreatePage() {
   })
   const invalidateRuns = () => {
     queryClient.invalidateQueries({ queryKey: ['runs'] })
-    queryClient.invalidateQueries({ queryKey: ['assets'] })
+    // 同 CandidatesPage：素材库是分页列表，删除一条历史不该让它全量重拉。
+    // 计数要更新（少了一张），所以只失效计数查询。
+    void queryClient.invalidateQueries({ queryKey: ['assets-counts'] })
   }
 
   const openEditor = useCreateSessionAndEdit()
@@ -471,14 +216,19 @@ export default function CreatePage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl px-3 py-6 sm:px-6 sm:py-8">
+    <div className="wb-container-form">
       {/* 极简大标题 */}
-      <h1 className="text-2xl font-bold tracking-tight text-slate-900 mb-6 m-0">
+      <h1 className="text-2xl font-bold tracking-tight text-dark mb-6 m-0">
         创作
       </h1>
 
       {/* 核心文生图卡片 */}
-      <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs transition-all focus-within:border-slate-300 focus-within:shadow-sm">
+      <section className="rounded-2xl border border-line/90 bg-paper p-5 shadow-xs transition-all focus-within:border-line-strong focus-within:shadow-sm">
+        {/* 视觉上不显示标签（大标题已经说明了这是什么），但读屏用户必须有：
+            只有 placeholder 的话，读屏只念占位文案，聚焦后念不出「这是画面描述」。 */}
+        <label htmlFor="prompt" className="sr-only">
+          画面描述
+        </label>
         <textarea
           id="prompt"
           value={prompt}
@@ -486,12 +236,12 @@ export default function CreatePage() {
           onKeyDown={handleKeyDown}
           rows={3}
           placeholder="描述你想要的画面，例如：白色陶瓷马克杯放在浅木色桌面，晨光从左侧照入。回车生成，Shift+Enter 换行"
-          className="w-full resize-none border-none bg-transparent p-0 text-sm text-slate-800 placeholder-slate-400 outline-none leading-relaxed"
+          className="w-full resize-none border-none bg-transparent p-0 text-sm text-ink-800 placeholder-ink-400 outline-none leading-relaxed"
         />
 
         {/* 商业灵感推荐栏 */}
-        <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1 pt-2.5 border-t border-slate-100 scrollbar-none">
-          <span className="flex items-center gap-1 text-[11px] font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded shrink-0">
+        <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1 pt-2.5 border-t border-soft scrollbar-none">
+          <span className="flex items-center gap-1 text-xs font-semibold text-brand bg-brand-soft px-2 py-0.5 rounded shrink-0">
             <ThunderboltOutlined className="text-xs" />
             灵感推荐
           </span>
@@ -504,13 +254,13 @@ export default function CreatePage() {
                 setSize(item.size)
               }}
               title={`点击填入提示词并自选比例 ${item.ratio}:\n${item.prompt}`}
-              className="shrink-0 flex items-center gap-1.5 text-xs text-slate-600 hover:text-blue-600 bg-slate-50 hover:bg-blue-50/60 border border-slate-200/80 hover:border-blue-200 px-2.5 py-1 rounded-md transition-all cursor-pointer group"
+              className="shrink-0 flex items-center gap-1.5 text-xs text-ink-600 hover:text-brand bg-canvas hover:bg-brand-soft/60 border border-line/80 hover:border-brand-200 px-2.5 py-1 rounded-md transition-all cursor-pointer group"
             >
-              <span className="text-[10px] text-slate-400 group-hover:text-blue-400 font-mono">
+              <span className="text-xs text-muted group-hover:text-brand font-mono">
                 [{item.category}]
               </span>
               <span className="font-medium">{item.tag}</span>
-              <span className="text-[10px] text-slate-400 font-mono bg-white px-1 rounded border border-slate-200/60">
+              <span className="text-xs text-muted font-mono bg-paper px-1 rounded border border-line/60">
                 {item.ratio}
               </span>
             </button>
@@ -518,11 +268,11 @@ export default function CreatePage() {
         </div>
 
         {/* 底部内嵌设置工具栏 */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-soft">
           <div className="flex flex-wrap items-center gap-4">
             {/* 比例选择 */}
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs text-slate-400 font-medium mr-1">比例</span>
+              <span className="text-xs text-muted font-medium mr-1">比例</span>
               {SIZE_PRESETS.map((preset) => {
                 const active = size === preset.value
                 return (
@@ -532,8 +282,8 @@ export default function CreatePage() {
                     onClick={() => setSize(preset.value)}
                     className={`px-2.5 py-1 text-xs font-medium rounded transition-all cursor-pointer ${
                       active
-                        ? 'bg-slate-900 text-white font-semibold shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                        ? 'bg-dark text-paper font-semibold shadow-2xs'
+                        : 'text-ink-600 hover:text-dark hover:bg-soft'
                     }`}
                   >
                     {preset.label}
@@ -544,7 +294,7 @@ export default function CreatePage() {
 
             {/* 数量选择 */}
             <div className="flex items-center gap-1.5">
-              <span className="text-xs text-slate-400 font-medium mr-1">数量</span>
+              <span className="text-xs text-muted font-medium mr-1">数量</span>
               {[1, 2, 4].map((n) => {
                 const active = count === n
                 return (
@@ -554,8 +304,8 @@ export default function CreatePage() {
                     onClick={() => setCount(n)}
                     className={`px-2 py-1 text-xs font-medium rounded text-center transition-all cursor-pointer min-w-6 ${
                       active
-                        ? 'bg-slate-900 text-white font-semibold shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                        ? 'bg-dark text-paper font-semibold shadow-2xs'
+                        : 'text-ink-600 hover:text-dark hover:bg-soft'
                     }`}
                   >
                     {n}
@@ -565,7 +315,7 @@ export default function CreatePage() {
             </div>
 
             {/* 快捷键提示 */}
-            <span className="text-[11px] text-slate-400 hidden sm:inline">
+            <span className="text-xs text-muted hidden sm:inline">
               回车生成 · Shift+Enter 换行
             </span>
           </div>
@@ -577,7 +327,7 @@ export default function CreatePage() {
             loading={generate.isPending}
             disabled={prompt.trim().length === 0}
             onClick={() => generate.mutate()}
-            className="px-6! text-sm! font-medium rounded-lg bg-slate-800! hover:bg-slate-900! text-white! border-none! shadow-xs"
+            className="px-6! text-sm! font-medium rounded-lg bg-ink-800! hover:bg-dark! text-paper! border-none! shadow-xs"
           >
             生成
           </Button>
@@ -597,32 +347,44 @@ export default function CreatePage() {
 
       {/* 上传区域：纯净原生拖拽与受控卡片，彻底避免任何样式遮挡 */}
       <section className="mt-8">
-        <h2 className="mb-3 text-sm font-semibold text-slate-800 m-0">
+        <h2 className="mb-3 text-sm font-semibold text-ink-800 m-0">
           上传已有图片
         </h2>
         <ImageDropzone
           onFileSelected={handleFileSelected}
-          isUploading={upload.isPending}
+          // 上传成功后会自动开编辑会话，那一步也在跑：整个链路上都显示忙碌，
+          // 否则上传完了会话还没建好，界面看着像卡住
+          isUploading={upload.isPending || openEditor.isPending}
         />
       </section>
 
-      {/* 历史素材列表 */}
+      {/* 最近生成的任务（只取最近 5 条，完整列表在「全部任务」页） */}
       <section className="mt-8">
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-slate-800 m-0">
-              历史素材
+            {/* 标题叫「历史素材」但列表里是任务、链接又指向素材库（列的是资产）：
+                三者对不上。改成「最近生成」并写明只显示 5 条。 */}
+            <h2 className="text-sm font-semibold text-ink-800 m-0">
+              最近生成
             </h2>
-            <span className="text-xs text-slate-400 font-normal">
-              （最近生成任务）
+            <span className="text-xs text-muted font-normal">
+              （仅显示最近 5 条任务）
             </span>
           </div>
-          <Link
-            to="/assets"
-            className="text-xs text-blue-600 hover:text-blue-700 font-medium transition-colors"
-          >
-            查看全部素材库 →
-          </Link>
+          <div className="flex items-center gap-4">
+            <Link
+              to="/candidates"
+              className="text-xs text-brand hover:text-brand-strong font-medium transition-colors"
+            >
+              查看全部任务 →
+            </Link>
+            <Link
+              to="/assets"
+              className="text-xs text-ink-500 hover:text-ink-700 font-medium transition-colors"
+            >
+              素材库
+            </Link>
+          </div>
         </div>
 
         {runs.isLoading ? (
@@ -630,12 +392,12 @@ export default function CreatePage() {
             <Spin />
           </div>
         ) : runs.isError ? (
-          <Alert type="error" showIcon message="历史素材加载失败"
+          <Alert type="error" showIcon message="最近生成加载失败"
             description={runs.error.message}
             action={<Button size="small" onClick={() => void runs.refetch()}>重试</Button>}
           />
         ) : runs.data && runs.data.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-200 bg-white p-8 text-center text-xs text-slate-400">
+          <div className="rounded-xl border border-dashed border-line bg-paper p-8 text-center text-xs text-muted">
             暂无文生图历史，在上方输入描述并生成第一组画面。
           </div>
         ) : (
@@ -645,6 +407,7 @@ export default function CreatePage() {
                 key={run.id}
                 run={run}
                 onDeleted={invalidateRuns}
+                onCancelled={invalidateRuns}
               />
             ))}
           </div>

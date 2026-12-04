@@ -8,7 +8,7 @@
 
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button, Input, Tag } from 'antd'
+import { Button, Input } from 'antd'
 import { SendOutlined } from '@ant-design/icons'
 
 import { EXAMPLE_PROMPTS } from '@/lib/marketing'
@@ -54,21 +54,27 @@ export default function PromptComposer() {
         >
           {user ? '去生成' : '登录后生成'}
         </Button>
-        <span className="text-faint text-xs">⌘/Ctrl + Enter 提交</span>
+        <span className="text-muted text-xs">⌘/Ctrl + Enter 提交</span>
       </div>
 
       <div className="border-line mt-4 border-t pt-3">
-        <p className="text-faint mb-2 text-xs">试试这些</p>
-        <div className="flex flex-wrap gap-2">
+        <p className="text-muted mb-2 text-xs" id="example-prompts-label">
+          试试这些
+        </p>
+        {/* 用原生 button 而不是给 Tag 加 role="button"：
+            原来的写法没有 tabIndex，键盘用户根本 Tab 不到这些示例（实测 tabIndex = -1）。
+            按钮语义、焦点顺序、Enter/Space 激活都由浏览器保证。 */}
+        <div className="flex flex-wrap gap-2" role="group" aria-labelledby="example-prompts-label">
           {EXAMPLE_PROMPTS.map((example) => (
-            <Tag
+            <button
               key={example}
-              role="button"
-              className="cursor-pointer"
+              type="button"
               onClick={() => setPrompt(example)}
+              title={example}
+              className="border-line bg-soft text-muted hover:border-brand hover:text-brand cursor-pointer rounded-control border px-2.5 py-1 text-xs transition-colors"
             >
               {example.length > 22 ? `${example.slice(0, 22)}…` : example}
-            </Tag>
+            </button>
           ))}
         </div>
       </div>

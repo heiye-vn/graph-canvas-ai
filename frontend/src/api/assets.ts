@@ -39,7 +39,32 @@ export const createUploadTicket = (payload: {
 export const confirmUpload = (payload: { key: string; mime: string; size: number }) =>
   apiPost<AssetOut>('/assets/confirm', payload)
 
-export const listAssets = () => apiGet<{ items: AssetOut[] }>('/assets')
+export interface AssetListResponse {
+  items: AssetOut[]
+  /** 过滤后的总条数（不是本页条数） */
+  total: number
+  limit: number | null
+  offset: number
+}
+
+/**
+ * 素材列表。
+ *
+ * 不传参数 = 全量（向后兼容）；素材库页传 limit/offset/kind 走分页。
+ * kind 与后端一致：image / export / mask / all。
+ */
+export const listAssets = (params?: {
+  limit?: number
+  offset?: number
+  kind?: 'image' | 'export' | 'mask' | 'all'
+}) => {
+  const qs = new URLSearchParams()
+  if (params?.limit !== undefined) qs.set('limit', String(params.limit))
+  if (params?.offset) qs.set('offset', String(params.offset))
+  if (params?.kind && params.kind !== 'all') qs.set('kind', params.kind)
+  const query = qs.toString()
+  return apiGet<AssetListResponse>(`/assets${query ? `?${query}` : ''}`)
+}
 
 export const deleteAsset = (id: string) => apiDelete<void>(`/assets/${id}`)
 

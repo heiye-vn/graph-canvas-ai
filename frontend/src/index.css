@@ -4,6 +4,10 @@
 
   --color-ink: #0f1419;
   --color-muted: #536471;
+  /* 浅色底上的最弱文本。
+     对白底 2.94:1 —— **只用于装饰性、重复出现、不影响理解的信息**（进度百分比、
+     图标占位）。任何承载真实信息的文本（标签、说明、报错、空态）用 text-muted
+     或更深。不要为了「看着淡」把它用在正文上。 */
   --color-faint: #8b98a5;
   --color-line: #e2e8f0;
   --color-line-strong: #cbd5e1;
@@ -14,8 +18,14 @@
 
   /* 画布深色沉浸式工作台 */
   --color-stage: #131417;
+  /* 尚未被任何组件使用：编辑器画布的卡片底目前仍是 stage-900 / stage-800。
+     保留定义是为了与 stage-muted 的对比度注释保持成对；接入前不要当成可用色。 */
   --color-stage-card: #1c1d22;
   --color-stage-border: #282a30;
+  /* 深色底上的次要文本：对 stage 7.19:1、对 stage-card 6.56:1，AA 通过。
+     深色底上**不要**用 zinc-500（3.6:1）或更暗的灰去表达「更弱」——
+     浅色底上 slate-400 / faint 之类的浅灰在这里反而是合格值。 */
+  --color-stage-muted: #a1a1aa;
 
   --color-brand: #2563eb;
   --color-brand-strong: #1d4ed8;
@@ -25,9 +35,108 @@
   --color-danger: #ef4444;
   --color-success: #10b981;
 
+  /* ---------------------------------------------------------------------
+     色阶（#18 语义 token 收敛）
+
+     上面 19 个是「角色」token：每个只对应一个用途，改一个值就是一个全局决策。
+     下面这些是「色阶」token：业务页面里确实需要「比 brand-soft 深一档的描边」
+     「比 danger 深一档的正文」这种中间档，硬塞进角色 token 只会把一个值掰成
+     两个用途。所以按**色族 + 档位**命名（`brand-200` = brand 色的 200 档），
+     档位语义与 Tailwind 一致，换主题时一个色族整组调整。
+
+     为什么不是全部保留 slate-500 / blue-400 这种原色类：原色类的问题是
+     「同一个值在不同文件里承担不同角色」，评审指出「同一任务状态文案在候选页
+     是 text-slate-500、在 RunProgress 是 text-faint」就是这个。改成色族命名后
+     「这是 brand 色的中间档」这件事写在类名里，全项目只有一处定义。
+
+     取值直接取自 Tailwind v4 `theme.css` 里的 **oklch 原值**（不是 v3 的 hex
+     写法 —— 同一个名字在 v4 里渲染出来的像素与 v3 的 hex 并不相同，blue-600
+     相差 17/255）。所以这次迁移对**新色阶**是逐像素等价的。
+
+     例外：12 个原本就精确对应既有角色 token 的档位（blue-600→brand 等）走的是
+     既有 hex 值，那几个值与 Tailwind 的 oklch 有可见差异，属于**有意的收敛**，
+     由 index.css 顶部的角色 token 统一决定。
+     --------------------------------------------------------------------- */
+
+  /* 墨色阶（浅色底上的中性色）。与既有角色 token 的对应关系：
+     slate-50/100/200/900 已分别由 canvas / soft / line / dark 承担，
+     这里补中间缺失的 300–800 档（300 与 line-strong 同值不同角色）。
+     ink-300 与 line-strong 同值不同角色：前者是**文字**（深色缩略图里的图层类型
+     图标），后者是**描边**。角色分开，改其中一个不会连带改掉另一个。 */
+  --color-ink-300: oklch(86.9% 0.022 252.894);
+  --color-ink-400: oklch(70.4% 0.04 256.788);
+  --color-ink-500: oklch(55.4% 0.046 257.417);
+  --color-ink-600: oklch(44.6% 0.043 257.281);
+  --color-ink-700: oklch(37.2% 0.044 257.287);
+  --color-ink-800: oklch(27.9% 0.041 260.031);
+
+  /* 品牌色阶：brand / brand-strong / brand-soft 分别是 600 / 700 / 50 档 */
+  --color-brand-100: oklch(93.2% 0.032 255.585);
+  --color-brand-200: oklch(88.2% 0.059 254.128);
+  --color-brand-300: oklch(80.9% 0.105 251.813);
+  --color-brand-400: oklch(70.7% 0.165 254.624);
+  --color-brand-500: oklch(62.3% 0.214 259.815);
+  --color-brand-900: oklch(37.9% 0.146 265.522);
+
+  /* 危险色阶：danger = 500 档。
+     ⚠️ 500 档对白底只有 3.76:1 —— **只能用在图标、圆点、描边上**（AA 对非文字要求
+     3:1）。任何承载真实信息的文字（报错正文、失败原因、状态文案）必须用
+     danger-600（4.83:1）或 danger-700（6.47:1）。success 同理，见下。 */
+  --color-danger-50: oklch(97.1% 0.013 17.38);
+  --color-danger-100: oklch(93.6% 0.032 17.717);
+  --color-danger-200: oklch(88.5% 0.062 18.334);
+  --color-danger-300: oklch(80.8% 0.114 19.571);
+  --color-danger-600: oklch(57.7% 0.245 27.325);
+  --color-danger-700: oklch(50.5% 0.213 27.518);
+
+  /* 成功色阶：success = 500 档。
+     ⚠️ 500 档对白底只有 2.54:1，连非文字的 3:1 都不到 —— **只用于图标**（如完成态
+     的对勾）。文字一律用 success-600（3.77:1，仅大字）或 success-700（5.48:1）。 */
+  --color-success-50: oklch(97.9% 0.021 166.113);
+  --color-success-600: oklch(59.6% 0.145 163.225);
+  --color-success-700: oklch(50.8% 0.118 165.612);
+
+  /* 警告色族：业务里有「流中断」「待确认」两种状态，原先散落在 amber-*，
+     没有任何 token 覆盖 —— 这是评审说的「第三套颜色」之一。 */
+  --color-warn-50: oklch(98.7% 0.022 95.277);
+  --color-warn-100: oklch(96.2% 0.059 95.617);
+  --color-warn-200: oklch(92.4% 0.12 95.746);
+  --color-warn-300: oklch(87.9% 0.169 91.605);
+  --color-warn-400: oklch(82.8% 0.189 84.429);
+  --color-warn-500: oklch(76.9% 0.188 70.08);
+  --color-warn-700: oklch(55.5% 0.163 48.998);
+  --color-warn-800: oklch(47.3% 0.137 46.201);
+  --color-warn-900: oklch(41.4% 0.112 45.904);
+
+  /* 画布深色阶：stage / stage-card / stage-border / stage-muted 之外，
+     排队卡与候选图条还要更浅的正文（zinc-100/200/300）和更深的底（zinc-900）。
+     **这些 token 只能用在深色画布上**，绝不能与 ink-* 混用。 */
+  --color-stage-100: oklch(96.7% 0.001 286.375);
+  --color-stage-200: oklch(92% 0.004 286.32);
+  --color-stage-300: oklch(87.1% 0.006 286.286);
+  --color-stage-600: oklch(44.2% 0.017 285.786);
+  --color-stage-700: oklch(37% 0.013 285.805);
+  --color-stage-800: oklch(27.4% 0.006 286.033);
+  --color-stage-900: oklch(21% 0.006 285.885);
+
+  /* 遮罩（弹窗蒙层、图片上的信息条）。black 本身没有角色名，直接给一个。 */
+  --color-scrim: #000000;
+
+  /* 品牌徽标渐变的终点色；只在 BrandMark 的 SVG 渐变里出现。 */
+  --color-brand-indigo: oklch(51.1% 0.262 276.966);
+
+  /* 指标页「对话失败」标签用紫色与「任务失败」的红色区分两种失败来源。 */
+  --color-chat-50: oklch(96.9% 0.016 293.756);
+  --color-chat-600: oklch(54.1% 0.281 293.009);
+
+  /* 指标页「平均耗时」图标色。 */
+  --color-info: oklch(68.5% 0.169 237.323);
+
   /* 专业生产力工具级微圆角 */
   --radius-card: 8px;
   --radius-control: 6px;
+  /* 尚未被任何组件使用：面板容器目前用 rounded-lg / rounded-xl。
+     圆角收敛（rounded-lg 同时承担卡片与小按钮两种角色）需逐组件判定后再启用。 */
   --radius-panel: 10px;
 
   --shadow-card: 0 1px 3px 0 rgb(0 0 0 / 0.06), 0 1px 2px -1px rgb(0 0 0 / 0.04);
@@ -43,16 +152,31 @@
     height: 100%;
   }
 
+  /* main.tsx 把整棵树包在 antd <App> 里（message/modal/notification 的 context）。
+     antd 会多渲染一层 <div class="ant-app">，它自身没有高度 —— 不补这一条的话，
+     上面 #root 的 100% 高度链就断在这里，页面里的 h-full / min-h-full 全部退化成
+     内容高度：工作台外壳塌到 687px，三栏编辑器画布被压扁。
+     选择器写成 #root > .ant-app（而非 .ant-app）：antd 的 css-in-js 样式在运行时
+     注入到 <head> 末尾，单纯 .ant-app 会输在层叠顺序上。 */
+  #root > .ant-app {
+    height: 100%;
+  }
+
   html {
     -webkit-font-smoothing: antialiased;
   }
 
   /* 工作台是全屏应用，页面级横向滚动没有意义。
      antd Slider 的数值气泡挂在 body 下，悬停贴近窗口右缘的滑杆时
-     会把 html 的 scrollWidth 撑出一条滚动条 —— 在这里一刀切掉。 */
+     会把 html 的 scrollWidth 撑出一条滚动条 —— 在这里一刀切掉。
+
+     用 clip 不用 hidden：overflow-x:hidden 会把 overflow-y 也从 visible 提升成 auto，
+     body 因此变成一个滚动容器，而 document.scrollingElement 仍是 html —— 键盘滚动
+     （PageDown / 空格 / End）在焦点不在滚动区内时静默失效。clip 只裁不滚，
+     两个 overflow 都保持 visible，滚动容器仍由 html 担任。 */
   html,
   body {
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   body {
@@ -70,6 +194,32 @@
 
   :focus-visible {
     @apply outline-brand outline-2 outline-offset-2;
+  }
+
+  /* 尊重「减少动态效果」的系统偏好。
+     项目的动效点散落在各组件里（animate-pulse / animate-ping / hover 位移缩放 /
+     scrollTo({behavior:"smooth"})），逐个加 media query 一定会漏 —— 在这里一次性归零。
+     不用 * { animation: none !important }：那会把 antd 的 Spin/Progress 转圈也停掉，
+     用户就彻底看不出「正在加载」了。保留加载指示，只压掉装饰性与位移类动效。 */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+
+    /* 加载指示器保留转动：它传达的是「进行中」这个状态，不是装饰。
+       revert 回组件库自己的声明（关键字能穿透 !important，而 0.01ms 只会让它变成静止图标）。 */
+    .ant-spin-dot,
+    .ant-spin-dot-item,
+    .anticon-loading,
+    .ant-progress-circle-path {
+      animation-duration: revert !important;
+      animation-iteration-count: revert !important;
+    }
   }
 
   /* 细致专业级滚动条 */
@@ -90,6 +240,145 @@
 }
 
 
+/* ---------------------------------------------------------------------------
+   从 antd 手里取回 <a> 的样式控制权
+
+   antd 6 的 `genLinkStyle`（lib/style/index.js）是一份**全局 reset**，不是组件样式：
+   它给应用里**每一个** <a> 都上了 `color: var(--ant-color-link)` /
+   `background-color: transparent` / `outline: none` / `transition: color 0.3s`。
+   实测后果：
+
+     - 导航栏「当前选中项」的 `bg-brand-soft` + `text-brand` 全部失效 —— 七个导航项
+       渲染成同一个蓝色、都没有底色，等于**完全没有选中态**（用户反馈「当前选择的
+       菜单颜色不明显」，实际是根本没有）。
+     - `text-ink-500` / `hover:bg-soft` / `hover:text-dark` 等所有链接上的颜色类失效，
+       8 个页面里 6 个受影响，每页 12–24 个颜色类被覆盖。
+     - 焦点环被换成 antd 的 `3px #a3c9ff`，对白底只有 1.70:1，低于非文字 3:1 的要求；
+       我们在 @layer base 里写的 `outline-brand`（5.17:1）从来没生效过。
+     - `transition-all` 被压成只过渡 `color`，悬停时背景色瞬切。
+
+   根因是 **CSS 层叠层**：antd 的 css-in-js 运行时注入规则时带 `layer: null`，即
+   **无层**；Tailwind v4 的工具类在 `@layer utilities` 里。按规范，无层规则永远赢过
+   任何层里的规则，**与特异度无关** —— 所以 `!important` 之外的办法只有「自己也无层
+   且特异度更高」。
+
+   `revert-layer` 是这里唯一正确的取值：它把属性**回退到最后一个声明过它的层**，
+   也就是 Tailwind 的 utilities / base，于是工具类重新生效。
+   ⚠️ 不能用 `revert`：`revert` 回退到 UA 样式表，链接会变成蓝色带下划线（已实测）。
+
+   为什么选择器写 `html a`：antd 用 `:where(...)` 把特异度压到 (0,0,1)，`:hover` /
+   `[disabled]` 变体是 (0,1,1)。`html a` 是 (0,0,2)、`html a:hover` 是 (0,1,2)，刚好
+   都高出一档；同在无层时按特异度比，赢过 antd。用 `html` 而不是 `#root`：antd 的
+   Modal / Dropdown / Tooltip 走 portal 渲染到 body 下，`#root a` 会漏掉它们。
+
+   唯一压不过的是 `:where(.h).ant-btn > a`（(0,1,1)，`color: currentcolor`）——
+   它只作用于带 href 的 antd Button，本项目一个都没有（22 处 <a> 全是我们自己的
+   Link / NavLink，也没有 Typography.Link / Breadcrumb / Anchor / Pagination）。
+   真要加带 href 的 Button 时，antd 那条 `currentcolor` 恰好是合理默认值。
+
+   浏览器支持：revert-layer 需要 Chrome 99+ / Safari 15.4+ / Firefox 97+。
+   --------------------------------------------------------------------------- */
+html a {
+  color: revert-layer;
+  background-color: revert-layer;
+  text-decoration: revert-layer;
+  transition: revert-layer;
+}
+
+html a:hover,
+html a:active,
+html a:focus {
+  color: revert-layer;
+  background-color: revert-layer;
+  text-decoration: revert-layer;
+  outline: revert-layer;
+}
+
+/* 焦点环必须单独取回：antd 的 genFocusStyle 给了 :focus-visible 一个
+   `3px solid colorPrimaryBorder`，对白底 1.70:1 —— 比不画还糟。
+   revert-layer 之后由 @layer base 的 `:focus-visible` 接手（outline-brand，5.17:1）。 */
+html a:focus-visible {
+  color: revert-layer;
+  background-color: revert-layer;
+  text-decoration: revert-layer;
+  outline: revert-layer;
+}
+
+/* 禁用态同理（antd 用 (0,1,1) 的 a[disabled] 把颜色换成 colorTextDisabled）。 */
+html a[disabled] {
+  color: revert-layer;
+  background-color: revert-layer;
+  text-decoration: revert-layer;
+  cursor: revert-layer;
+}
+
+/* 工作台页面的内容容器。
+   写死 max-w-4xl/5xl（896/1024px）时，2560 宽的视口下内容只占 35–40%，
+   左右各留约 760px 空白 —— AGENTS.md 要求大屏下内容型页面设「合理 max-width」，
+   素材/候选这类**网格型**页面则应随宽度扩展列数。
+   上限定在 1920px：1512（可用 1456）与 1920 都能填满，2560 下两侧留白约 290px
+   且网格继续加列。1600px 试过，2560 下每侧仍空 505px，属于「大片失衡留白」。
+   表单/阅读型页面（登录、落地页）继续用各自的 max-w-4xl，不要换成这个。 */
+.wb-container {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 1920px;
+  padding-inline: 1.5rem;
+  padding-block: 2rem;
+}
+
+/* 流式卡片网格：列数由容器宽度决定，不靠断点。
+   实测 1512 → 6 列、1920 → 7 列、2560 → 8 列。
+   写死 lg:grid-cols-4 的话，lg 在 1024px 就命中，2560 下仍然只有 4 列。
+   auto-fill（不是 auto-fit）：素材库可能只有 1–2 张，auto-fit 会把这一张拉满
+   整行（1872px 宽的单张卡片），auto-fill 则保持 220px 的卡片尺寸。 */
+.wb-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+
+/* 候选图网格：一次生成通常 4 张，**数量有上限**。
+   卡片锁在 200–260px 并整体居中：候选图只需要「看得清」，放大只是把历史列表
+   顶出一屏。数量不定的素材库用 .wb-grid（auto-fill），这里用 auto-fit 让 4 张
+   图占满可用宽度；再宽就居中留白，而不是把图拉到 400px。
+   居中而不是靠左：靠左时 2560 下右侧会空出 44%，看起来像「还有图没加载」。 */
+.wb-grid-candidates {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 260px));
+  justify-content: center;
+}
+
+/* 表单型页面（创作页）：顶部是提示词输入框，不能跟着网格一起拉到 1920px ——
+   1872px 宽的 textarea 一行能塞两百多个汉字，视线要横跨半个屏幕才换行。
+   1280px 是表单的可读上限；历史候选图仍然铺满这一行的宽度。 */
+.wb-container-form {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 1280px;
+  padding-inline: 1.5rem;
+  padding-block: 2rem;
+}
+
+/* 图表型页面（指标页）：比表单宽、比素材库窄。
+   图表本身可以宽（柱子多才看得清趋势），但 896px 的 max-w-4xl 在 2560 下只占
+   35%，两侧各空 800px。1440px 让图表展开、仍不至于把折线拉成一条平线。 */
+.wb-container-dashboard {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 1440px;
+  padding-inline: 1.5rem;
+  padding-block: 2rem;
+}
+
+/* 指标卡片：列数可以少到 2（窄容器），但不允许卡片被拉成一条超宽的带子 */
+.wb-grid-stats {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+
 /* 横向滚动容器（顶栏工具条、底部胶卷条）：藏掉滚动条，避免 6px 的条把一行挤高 */
 .scrollbar-none {
   scrollbar-width: none;
@@ -97,4 +386,26 @@
 }
 .scrollbar-none::-webkit-scrollbar {
   display: none;
+}
+
+/* 悬浮层入场：透明度 + 轻微上浮。
+   刻意不用 tailwindcss-animate 的 `animate-in fade-in slide-in-from-bottom-*` ——
+   那个插件项目里没装，写上去的类全是死类（曾导致全局任务浮窗的入场动画从未生效）。 */
+@keyframes float-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-float-in {
+  animation: float-in 200ms ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-in {
+    animation: none;
+  }
 }

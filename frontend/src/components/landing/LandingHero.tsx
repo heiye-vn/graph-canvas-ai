@@ -30,7 +30,7 @@ export default function LandingHero() {
             {DELIVERY_RATIOS.map((ratio) => (
               <div key={ratio.label} className="border-line border-l-2 pl-3">
                 <dt className="text-ink font-mono text-sm">{ratio.label}</dt>
-                <dd className="text-faint text-xs">{ratio.usage}</dd>
+                <dd className="text-muted text-xs">{ratio.usage}</dd>
               </div>
             ))}
           </dl>

@@ -4,13 +4,18 @@
  * 折叠规则只有一条值得强调：**结果按 asset_id 去重**。
  * 断线重连时后端会先补一帧快照，里面带着已产出的 asset_ids，
  * 不去重就会把同一张图渲染两遍。
+ *
+ * 另一条是**断流不等于任务结束**：熔断、401/404、后端 600s 主动断开后重连失败，
+ * 只会让「推送」消失，worker 那边可能还在跑、甚至已经成功。所以 onClosed 之后
+ * 用 REST 兜一次真实状态（`getRun`），消费方才能区分「真失败」和「只是断线」。
  */
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { listRunAssets } from '@/api/runs'
-import { subscribeRun } from '@/domain/events'
+import { getRun, listRunAssets } from '@/api/runs'
+import type { RunOut } from '@/api/runs'
+import { isTerminalStatus, subscribeRun } from '@/domain/events'
 import type { RunStatus, StreamEvent } from '@/domain/events'
 
 export interface Candidate {
@@ -30,6 +35,11 @@ export interface RunStreamState {
   restored: string[]
 }
 
+export interface RunStream extends RunStreamState {
+  /** 重新订阅事件流 —— 异常断流后界面上「重试 / 重新连接」按钮的落点 */
+  reconnect: () => void
+}
+
 const INITIAL: RunStreamState = {
   status: null,
   progress: 0,
@@ -40,22 +50,37 @@ const INITIAL: RunStreamState = {
   restored: [],
 }
 
-export function useRunStream(runId: string | null): RunStreamState {
+export function useRunStream(runId: string | null): RunStream {
   const [state, setState] = useState<RunStreamState>(INITIAL)
+  const [epoch, setEpoch] = useState(0)
   const queryClient = useQueryClient()
+  const reconnect = useCallback(() => setEpoch((n) => n + 1), [])
 
   useEffect(() => {
     if (!runId) return
     setState(INITIAL)
+    let cancelled = false
 
     const close = subscribeRun(runId, {
       onEvent: (event) => setState((prev) => reduceRunStream(prev, event)),
-      onClosed: (reason) =>
-        setState((prev) => ({ ...prev, closed: true, error: prev.error ?? reason })),
+      onClosed: (reason) => {
+        setState((prev) => ({ ...prev, closed: true, error: prev.error ?? reason }))
+        // 兜底失败就保持原样：消费方据 isStreamInterrupted 显示「连接中断 + 重试」，
+        // 而不是把「没拿到状态」当成「任务还在跑」或「任务失败了」。
+        void getRun(runId)
+          .then((run) => {
+            if (cancelled) return
+            setState((prev) => foldRestRun(prev, run))
+          })
+          .catch(() => undefined)
+      },
     })
 
-    return close
-  }, [runId])
+    return () => {
+      cancelled = true
+      close()
+    }
+  }, [runId, epoch])
 
   /**
    * 快照只给 asset_id（不含预签名 URL）。重连、切任务、重开页面时实时 result
@@ -91,7 +116,17 @@ export function useRunStream(runId: string | null): RunStreamState {
     }
   }, [runId, restoredKey, queryClient])
 
-  return state
+  return { ...state, reconnect }
+}
+
+/**
+ * 流已断开、但任务还没到终态 —— 熔断、401/404，或 REST 兜底也没拿到状态。
+ *
+ * 这是**唯一**需要界面给出「连接中断 + 重试」的状态：正常关闭一定带着终态帧
+ * （done/error），断流后 REST 兜底拿到终态也会落到这里之外。
+ */
+export function isStreamInterrupted(state: RunStreamState): boolean {
+  return state.closed && (state.status === null || !isTerminalStatus(state.status))
 }
 
 /** 折叠单帧事件 —— 纯函数，测试直接断言它，不用起 DOM 或 EventSource。 */
@@ -147,5 +182,24 @@ export function reduceRunStream(
     case 'plan':
       // 任务流不发这几类；对话轮（cot/step/plan）由 useCotStream 消费
       return prev
+  }
+}
+
+/** 断流后把 REST 查回来的真实状态并进流状态 —— 纯函数，测试直接断言。 */
+export function foldRestRun(prev: RunStreamState, run: RunOut): RunStreamState {
+  // 终态帧（done/error）比 REST 更即时，已经拿到就别覆盖
+  if (prev.status !== null && isTerminalStatus(prev.status)) return prev
+  const ids = run.result?.asset_ids ?? []
+  return {
+    ...prev,
+    status: run.status,
+    progress: run.progress,
+    stage: run.stage,
+    // REST 说任务真失败了，就显示任务的失败原因，而不是「事件流连接不稳定」
+    error: run.error?.message ?? prev.error,
+    // 断流期间产出的图：走 restored → 补 URL 的那条 effect
+    restored: ids.length
+      ? Array.from(new Set([...prev.restored, ...ids]))
+      : prev.restored,
   }
 }

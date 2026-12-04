@@ -1,9 +1,16 @@
+import { useId } from "react";
+
 import { APP_BADGE, APP_NAME } from "@/lib/brand";
 
 /**
  * 现代专业 AI 画布矢量 Logo 图标。
  * 融合「多图层画板（Canvas Layers）」+「智能矢量节点（Graph Nodes）」+「AI 灵感星芒（Sparkle）」，
  * 采用自包含渐变与高精微几何，保证在任何分辨率下绝对锐利、富有科技质感。
+ *
+ * 渐变与滤镜的 id **必须按实例唯一**：SVG 里的 `fill="url(#id)"` 是文档级引用，
+ * 同页出现两个 logo（落地页的页头+页脚、登录页的左栏+窄屏品牌条）时，写死的 id
+ * 会全部指向文档里的第一个；而第一个若在 display:none 的容器里，渐变会跟着失效，
+ * 蓝色底座直接消失、只剩白底白线。useId 保证每个实例只引用自己的定义。
  */
 export function BrandLogoIcon({
   size = 32,
@@ -12,6 +19,13 @@ export function BrandLogoIcon({
   size?: number;
   className?: string;
 }) {
+  // useId 产出 `:r0:` 这类带冒号的值，冒号在 url(#…) 片段里是特殊字符，去掉更稳妥
+  const uid = useId().replace(/:/g, "");
+  const bgGrad = `brand-bg-grad-${uid}`;
+  const canvasGrad = `brand-canvas-grad-${uid}`;
+  const sparkleGrad = `brand-sparkle-grad-${uid}`;
+  const depthFilter = `canvas-depth-${uid}`;
+
   return (
     <svg
       width={size}
@@ -25,7 +39,7 @@ export function BrandLogoIcon({
       <defs>
         {/* 背景渐变：现代科技皇家蓝 -> 极光靛蓝 */}
         <linearGradient
-          id="brand-bg-grad"
+          id={bgGrad}
           x1="0"
           y1="0"
           x2="32"
@@ -39,7 +53,7 @@ export function BrandLogoIcon({
 
         {/* 顶层高亮画布渐变 */}
         <linearGradient
-          id="brand-canvas-grad"
+          id={canvasGrad}
           x1="11"
           y1="6"
           x2="26"
@@ -52,7 +66,7 @@ export function BrandLogoIcon({
 
         {/* AI 灵感星芒金黄流光渐变 */}
         <linearGradient
-          id="brand-sparkle-grad"
+          id={sparkleGrad}
           x1="20"
           y1="4"
           x2="27"
@@ -65,7 +79,7 @@ export function BrandLogoIcon({
 
         {/* 画布微投影滤镜 */}
         <filter
-          id="canvas-depth"
+          id={depthFilter}
           x="8"
           y="5"
           width="20"
@@ -83,7 +97,7 @@ export function BrandLogoIcon({
       </defs>
 
       {/* 1. 圆角底座 */}
-      <rect width="32" height="32" rx="8" fill="url(#brand-bg-grad)" />
+      <rect width="32" height="32" rx="8" fill={`url(#${bgGrad})`} />
 
       {/* 2. 顶部精致光泽描边 */}
       <rect
@@ -118,8 +132,8 @@ export function BrandLogoIcon({
         width="14"
         height="14"
         rx="3"
-        fill="url(#brand-canvas-grad)"
-        filter="url(#canvas-depth)"
+        fill={`url(#${canvasGrad})`}
+        filter={`url(#${depthFilter})`}
       />
 
       {/* 5. 画布内的矢量绘制折线与图节点 */}
@@ -136,7 +150,7 @@ export function BrandLogoIcon({
       {/* 6. AI 创意四芒星 (Sparkle: 象征 AI 生成与灵感) */}
       <path
         d="M24 3.5C24 5.3 25.2 6.5 27 6.5C25.2 6.5 24 7.7 24 9.5C24 7.7 22.8 6.5 21 6.5C22.8 6.5 24 5.3 24 3.5Z"
-        fill="url(#brand-sparkle-grad)"
+        fill={`url(#${sparkleGrad})`}
       />
       <circle cx="24" cy="6.5" r="0.75" fill="#FFFFFF" />
 
@@ -176,10 +190,10 @@ export default function BrandMark({
           className="hover:scale-105 transition-transform"
         />
         <span className="flex items-center gap-1.5 overflow-hidden whitespace-nowrap opacity-0 max-w-0 transition-all duration-200 ease-out group-hover:opacity-100 group-hover:max-w-xs group-hover:ml-2.5">
-          <span className="text-sm font-semibold tracking-tight text-slate-900">
+          <span className="text-sm font-semibold tracking-tight text-dark">
             {APP_NAME}
           </span>
-          <span className="rounded bg-gradient-to-r from-blue-600 to-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-2xs">
+          <span className="rounded bg-gradient-to-r from-brand to-brand-indigo px-1.5 py-0.5 text-xs font-bold text-paper shadow-2xs">
             {APP_BADGE}
           </span>
         </span>
@@ -196,9 +210,9 @@ export default function BrandMark({
         className="hover:scale-105 transition-transform"
       />
       {expanded && (
-        <span className="flex items-center gap-1.5 text-sm font-semibold tracking-tight whitespace-nowrap text-slate-900">
+        <span className="flex items-center gap-1.5 text-sm font-semibold tracking-tight whitespace-nowrap text-dark">
           {APP_NAME}
-          <span className="rounded bg-gradient-to-r from-blue-600 to-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-2xs">
+          <span className="rounded bg-gradient-to-r from-brand to-brand-indigo px-1.5 py-0.5 text-xs font-bold text-paper shadow-2xs">
             {APP_BADGE}
           </span>
         </span>

@@ -8,7 +8,7 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Empty, Input, Modal, Popconfirm, Result, Skeleton, Tag, message } from 'antd'
+import { App as AntdApp, Button, Empty, Input, Modal, Popconfirm, Result, Skeleton, Tag } from 'antd'
 import {
   DeleteOutlined,
   EditOutlined,
@@ -24,6 +24,7 @@ import PageHeader from '@/components/PageHeader'
 export default function EditorIndexPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const { message } = AntdApp.useApp()
   const { data, isLoading, isError } = useQuery({
     queryKey: ['sessions'],
     queryFn: listSessions,
@@ -84,7 +85,7 @@ export default function EditorIndexPage() {
             <Button
               type="primary"
               icon={<PlusOutlined />}
-              className="bg-blue-600 hover:bg-blue-700 h-9 px-4 font-medium shadow-xs"
+              className="bg-brand hover:bg-brand-strong h-9 px-4 font-medium shadow-xs"
             >
               新建创作
             </Button>
@@ -93,27 +94,27 @@ export default function EditorIndexPage() {
       />
 
       {isLoading && (
-        <div className="bg-white rounded-xl border border-slate-200/80 p-6 shadow-2xs space-y-4">
+        <div className="bg-paper rounded-xl border border-line/80 p-6 shadow-2xs space-y-4">
           <Skeleton active paragraph={{ rows: 6 }} />
         </div>
       )}
 
       {isError && (
-        <div className="bg-white rounded-xl border border-slate-200/80 p-8 shadow-2xs">
+        <div className="bg-paper rounded-xl border border-line/80 p-8 shadow-2xs">
           <Result status="error" title="会话列表加载失败" subTitle="请检查网络或后端服务状态" />
         </div>
       )}
 
       {data &&
         (data.length === 0 ? (
-          <div className="bg-white rounded-xl border border-slate-200/80 p-12 text-center shadow-2xs">
+          <div className="bg-paper rounded-xl border border-line/80 p-12 text-center shadow-2xs">
             <Empty
               image={<EmptyIllustration className="mx-auto h-20" />}
               description="暂无编辑会话。您可以去创作新图，或在素材库挑选图片进入编辑工作台。"
             >
               <div className="flex justify-center gap-3 mt-4">
                 <Link to="/create">
-                  <Button type="primary" className="bg-blue-600">
+                  <Button type="primary" className="bg-brand">
                     立即去生图
                   </Button>
                 </Link>
@@ -129,16 +130,16 @@ export default function EditorIndexPage() {
               <div
                 key={item.id}
                 onClick={() => navigate(`/editor/${item.id}`)}
-                className="group flex items-center justify-between gap-4 p-4 rounded-xl border border-slate-200/80 bg-white hover:border-blue-300 hover:shadow-xs transition-all cursor-pointer"
+                className="group flex items-center justify-between gap-4 p-4 rounded-xl border border-line/80 bg-paper hover:border-brand-300 hover:shadow-xs transition-all cursor-pointer"
               >
                 {/* 左侧图标与会话信息 */}
                 <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                  <div className="size-11 rounded-lg bg-blue-50 border border-blue-100/80 flex items-center justify-center text-blue-600 shrink-0 group-hover:scale-105 transition-transform">
+                  <div className="size-11 rounded-lg bg-brand-soft border border-brand-100/80 flex items-center justify-center text-brand shrink-0 group-hover:scale-105 transition-transform">
                     <ProjectOutlined className="text-xl" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <h3 className="text-sm font-semibold text-slate-900 truncate m-0 group-hover:text-blue-600 transition-colors">
+                      <h3 className="text-sm font-semibold text-dark truncate m-0 group-hover:text-brand transition-colors">
                         {item.title || '未命名编辑会话'}
                       </h3>
                       <button
@@ -148,13 +149,13 @@ export default function EditorIndexPage() {
                           handleStartRename(item)
                         }}
                         title="重命名会话"
-                        className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-blue-600 p-1 rounded transition-opacity cursor-pointer"
+                        className="opacity-0 group-hover:opacity-100 text-muted hover:text-brand p-1 rounded transition-opacity cursor-pointer"
                       >
                         <EditOutlined className="text-xs" />
                       </button>
                     </div>
-                    <div className="flex items-center gap-2 mt-1.5 text-xs text-slate-400">
-                      <Tag bordered={false} className="m-0 bg-slate-100 text-slate-600 text-[11px] px-1.5 py-0 leading-5">
+                    <div className="flex items-center gap-2 mt-1.5 text-xs text-muted">
+                      <Tag variant="filled" className="m-0 bg-soft text-ink-600 text-xs px-1.5 py-0 leading-5">
                         {item.layer_count} 图层
                       </Tag>
                       <span>{item.asset_count} 素材</span>
@@ -180,7 +181,7 @@ export default function EditorIndexPage() {
                       danger
                       icon={<DeleteOutlined />}
                       size="small"
-                      className="text-slate-400 hover:text-red-500 hover:bg-red-50"
+                      className="text-muted hover:text-danger-600 hover:bg-danger-50"
                       title="删除会话"
                     />
                   </Popconfirm>
@@ -190,7 +191,7 @@ export default function EditorIndexPage() {
                       type="primary"
                       icon={<FolderOpenOutlined />}
                       size="small"
-                      className="bg-blue-600 hover:bg-blue-700 font-medium px-3 text-xs"
+                      className="bg-brand hover:bg-brand-strong font-medium px-3 text-xs"
                     >
                       打开
                     </Button>

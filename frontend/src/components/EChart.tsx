@@ -13,6 +13,7 @@ import { useEffect, useRef } from 'react'
 import * as echarts from 'echarts/core'
 import { BarChart, LineChart, PieChart } from 'echarts/charts'
 import {
+  AriaComponent,
   GridComponent,
   LegendComponent,
   TooltipComponent,
@@ -24,6 +25,7 @@ echarts.use([
   BarChart,
   LineChart,
   PieChart,
+  AriaComponent,
   GridComponent,
   LegendComponent,
   TooltipComponent,
@@ -33,9 +35,12 @@ echarts.use([
 export default function EChart({
   option,
   height = 240,
+  label,
 }: {
   option: EChartsOption
   height?: number
+  /** 这张图画的是什么 —— 读屏用户唯一能拿到的文字信息 */
+  label: string
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
@@ -59,8 +64,29 @@ export default function EChart({
 
   useEffect(() => {
     // notMerge = true：数据从 7 天切到 30 天时，旧 series 不能残留
-    chartRef.current?.setOption(option, true)
-  }, [option])
+    //
+    // aria：ECharts 会在 canvas 之外生成一份可读描述，但它的默认文本有两个问题：
+    //   1. 堆叠柱状图里 echarts 6.1.0 会给最底层系列多报一个 undefined 维度，读屏会
+    //      念出「NaN」——实测 series 0 是「0，2，2，NaN」。
+    //   2. 它逐点重复坐标轴序号与累计值，一屏十几个点，对读屏用户是噪音。
+    // 所以这里用 `aria.description` 接管：echarts 读到 description 就直接把它当
+    // 整个 aria-label（见 lib/visual/aria.js:134），不再拼逐点数据。
+    // 注意 `aria.data.show` 在 6.1.0 里**根本没被读取**，设它没有任何效果。
+    chartRef.current?.setOption(
+      {
+        ...option,
+        aria: { enabled: true, decal: { show: false }, description: label, ...option.aria },
+      },
+      true,
+    )
+  }, [option, label])
 
-  return <div ref={containerRef} style={{ height, width: '100%' }} />
+  return (
+    <div
+      ref={containerRef}
+      role="img"
+      aria-label={label}
+      style={{ height, width: '100%' }}
+    />
+  )
 }

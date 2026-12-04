@@ -24,11 +24,11 @@ export default function CapabilityShowcase() {
             }
           >
             <div className="mb-2 flex flex-wrap items-center gap-1.5">
-              <Tag bordered={false} color="processing" className="m-0">
+              <Tag variant="filled" color="processing" className="m-0">
                 {capability.label}
               </Tag>
               {!capability.ready && (
-                <Tag bordered={false} className="m-0">
+                <Tag variant="filled" className="m-0">
                   即将上线
                 </Tag>
               )}
@@ -39,7 +39,7 @@ export default function CapabilityShowcase() {
         ))}
       </div>
 
-      <p className="text-faint mt-5 text-xs">示意图为界面结构演示，不代表真实模型产出。</p>
+      <p className="text-muted mt-5 text-xs">示意图为界面结构演示，不代表真实模型产出。</p>
     </section>
   )
 }

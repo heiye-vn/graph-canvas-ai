@@ -29,7 +29,7 @@ export function RunProgress({
     <div>
       <div className="flex items-center justify-between text-sm">
         <StatusBadge status={status} />
-        <span className="text-faint font-mono text-xs">{percent}%</span>
+        <span className="text-muted font-mono text-xs">{percent}%</span>
       </div>
       <Progress
         className="mt-2"
@@ -47,7 +47,7 @@ export function StatusBadge({ status }: { status: RunStatus | null }) {
   const failed = status === 'failed'
   return (
     <span
-      className={`text-sm ${failed ? 'text-danger' : status === 'cancelled' ? 'text-muted' : 'text-ink'}`}
+      className={`text-sm ${failed ? 'text-danger-600' : status === 'cancelled' ? 'text-muted' : 'text-ink'}`}
     >
       {status ? STATUS_LABEL[status] : '准备中'}
     </span>

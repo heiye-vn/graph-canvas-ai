@@ -8,6 +8,8 @@ import AssetsPage from '@/pages/AssetsPage'
 import CandidatesPage from '@/pages/CandidatesPage'
 import CreatePage from '@/pages/CreatePage'
 import EditorIndexPage from '@/pages/EditorIndexPage'
+import ExportIndexPage from '@/pages/ExportIndexPage'
+import TasksPage from '@/pages/TasksPage'
 import LandingPage from '@/pages/LandingPage'
 import LoginPage from '@/pages/LoginPage'
 import { useAuthStore } from '@/stores/authStore'
@@ -48,6 +50,8 @@ export default function App() {
           <Route element={<WorkbenchLayout />}>
             <Route path="/assets" element={<AssetsPage />} />
             <Route path="/create" element={<CreatePage />} />
+            {/* 全部生成任务：导航「任务」的落点，创作页只放最近 5 条 */}
+            <Route path="/candidates" element={<TasksPage />} />
             <Route path="/candidates/:runId" element={<CandidatesPage />} />
             <Route
               path="/metrics"
@@ -67,6 +71,8 @@ export default function App() {
                 </Suspense>
               }
             />
+            {/* 导航「导出」的落点：跳到最近一个会话的导出页 */}
+            <Route path="/export" element={<ExportIndexPage />} />
             {/* 导出物料：投放尺寸 / 打包下载，独立页面（不打乱编辑器布局） */}
             <Route
               path="/editor/:sessionId/export"

@@ -12,7 +12,7 @@ export default function DeliverySteps() {
           {DELIVERY_STEPS.map((step) => (
             <li key={step.index} className="h-full">
               <Card size="small" variant="borderless" className="bg-soft h-full">
-                <Tag bordered={false} color="processing" className="m-0 font-mono">
+                <Tag variant="filled" color="processing" className="m-0 font-mono">
                   {step.index}
                 </Tag>
                 <h3 className="text-ink mt-2 text-base font-medium">{step.title}</h3>
