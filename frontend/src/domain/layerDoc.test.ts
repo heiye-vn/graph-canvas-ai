@@ -104,4 +104,17 @@ describe('渲染辅助', () => {
     expect(layerSourceAssetId(imageLayer('A', true, 'asset-1'))).toBe('asset-1')
     expect(layerSourceAssetId(textLayer('文案'))).toBeNull()
   })
+
+  it('存量文字层缺宽高时估算紧凑文本框并保持在画布可视范围内', () => {
+    const text = textLayer('底部文字')
+    text.transform.x = 60
+    text.transform.y = 480
+    text.text = { text: '机械手表111222333', font_size: 16, fill: '#ffffff' }
+    const canvas = { width: 1024, height: 576, background: '#000000' }
+
+    const rect = layerRect(text, canvas)
+    expect(rect.width).toBeLessThan(canvas.width)
+    expect(rect.height).toBeLessThan(canvas.height)
+    expect(rect.y + rect.height).toBeLessThanOrEqual(canvas.height)
+  })
 })

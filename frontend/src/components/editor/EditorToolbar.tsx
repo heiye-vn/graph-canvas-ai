@@ -34,6 +34,7 @@ export type ToolbarAction =
   | 'upscale_image'
   | 'adjust_color'
   | 'split_layers'
+  | 'add_text'
 
 export type CropRatio = 'free' | '1:1' | '4:5' | '9:16' | '16:9'
 
@@ -62,6 +63,7 @@ const PRIMARY_ACTIONS: {
   { action: 'upscale_image', label: '超分', tool: 'upscale_image', title: '把画面放大到两倍' },
   { action: 'adjust_color', label: '调色', tool: 'adjust_color', title: '调整亮度、对比度、饱和度、色温', needsLayer: true },
   { action: 'split_layers', label: '拆层', tool: 'split_layers', title: '拆成背景与主体，可单独编辑' },
+  { action: 'add_text', label: '文字', tool: 'add_text_layer', title: '在画布中央添加文字图层' },
 ]
 
 function TB({
@@ -85,8 +87,8 @@ function TB({
         onClick={onClick}
         className={`h-7 shrink-0 cursor-pointer rounded px-2 text-xs font-normal transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-40 ${
           active
-            ? 'bg-blue-50 text-blue-700'
-            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            ? 'bg-brand-soft text-brand-strong'
+            : 'text-ink-600 hover:bg-soft hover:text-dark'
         }`}
       >
         {children}
@@ -164,13 +166,13 @@ export default function EditorToolbar({
   const visible = PRIMARY_ACTIONS.filter((item) => available.has(item.tool))
 
   return (
-    <header className="z-20 flex h-11 shrink-0 items-center gap-1.5 border-b border-slate-200 bg-white px-3">
+    <header className="z-20 flex h-11 shrink-0 items-center gap-1.5 border-b border-line bg-paper px-3">
       {/* 左：标题 + 分辨率。刻意不做分隔线：这一串是连贯的一条信息 */}
       <div className="flex max-w-52 shrink-0 items-center gap-2">
-        <span className="truncate text-xs font-semibold text-slate-800" title={title}>
+        <span className="truncate text-xs font-semibold text-ink-800" title={title}>
           {title}
         </span>
-        <span className="shrink-0 font-mono text-[10px] text-slate-400 tabular-nums">
+        <span className="shrink-0 font-mono text-xs text-muted tabular-nums">
           {width} × {height}
         </span>
       </div>
@@ -180,24 +182,24 @@ export default function EditorToolbar({
         {cropping ? (
           <>
             {/* 比例组用胶囊样式：选中的那个才是白底 */}
-            <div className="flex h-7 shrink-0 items-center gap-0.5 rounded-md border border-slate-200 bg-slate-50 p-0.5">
+            <div className="flex h-7 shrink-0 items-center gap-0.5 rounded-md border border-line bg-canvas p-0.5">
               {CROP_RATIOS.map((item) => (
                 <button
                   key={item.value}
                   type="button"
                   onClick={() => onCropRatio(item.value)}
                   title={item.value === 'free' ? '自由裁剪' : `按 ${item.label} 比例裁剪`}
-                  className={`h-6 cursor-pointer rounded px-2 text-[11px] transition-colors ${
+                  className={`h-6 cursor-pointer rounded px-2 text-xs transition-colors ${
                     cropRatio === item.value
-                      ? 'bg-white font-medium text-slate-900 shadow-2xs'
-                      : 'text-slate-500 hover:text-slate-800'
+                      ? 'bg-paper font-medium text-dark shadow-2xs'
+                      : 'text-ink-500 hover:text-ink-800'
                   }`}
                 >
                   {item.label}
                 </button>
               ))}
             </div>
-            <div className="mx-1 h-4 w-px bg-slate-200" />
+            <div className="mx-1 h-4 w-px bg-line" />
             <TB title="按当前框裁剪画布（Enter，可撤销）" onClick={onConfirmCrop}>
               确定
             </TB>
@@ -217,7 +219,7 @@ export default function EditorToolbar({
                 {item.label}
               </TB>
             ))}
-            {visible.length > 0 && <div className="mx-1 h-4 w-px bg-slate-200" />}
+            {visible.length > 0 && <div className="mx-1 h-4 w-px bg-line" />}
             <TB
               active={selectionMode === 'point'}
               title="在画面上点击物体建立选区"
@@ -246,9 +248,9 @@ export default function EditorToolbar({
             type="button"
             disabled={!canUndo || undoBusy}
             onClick={onUndo}
-            className="flex h-7 cursor-pointer items-center gap-1 rounded px-2 text-xs font-normal text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-35"
+            className="flex h-7 cursor-pointer items-center gap-1 rounded px-2 text-xs font-normal text-ink-600 transition-colors hover:bg-soft hover:text-dark disabled:cursor-not-allowed disabled:opacity-35"
           >
-            <UndoOutlined className="text-[11px]" />
+            <UndoOutlined className="text-xs" />
             撤销
           </button>
         </Tooltip>
@@ -257,9 +259,9 @@ export default function EditorToolbar({
             type="button"
             disabled={!canRedo || redoBusy}
             onClick={onRedo}
-            className="flex h-7 cursor-pointer items-center gap-1 rounded px-2 text-xs font-normal text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-35"
+            className="flex h-7 cursor-pointer items-center gap-1 rounded px-2 text-xs font-normal text-ink-600 transition-colors hover:bg-soft hover:text-dark disabled:cursor-not-allowed disabled:opacity-35"
           >
-            <RedoOutlined className="text-[11px]" />
+            <RedoOutlined className="text-xs" />
             重做
           </button>
         </Tooltip>
@@ -276,7 +278,7 @@ export default function EditorToolbar({
             disabled={!canCompare}
             onClick={onToggleCompare}
             className={`flex h-7 cursor-pointer items-center rounded px-2 text-xs font-normal transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
-              compare ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              compare ? 'bg-brand text-paper' : 'text-ink-600 hover:bg-soft hover:text-dark'
             }`}
           >
             对比
@@ -284,36 +286,36 @@ export default function EditorToolbar({
         </Tooltip>
 
         {/* 缩放控制器 */}
-        <div className="mx-1 flex h-7 items-center rounded-md border border-slate-200 bg-slate-50/80 px-1">
+        <div className="mx-1 flex h-7 items-center rounded-md border border-line bg-canvas/80 px-1">
           <button
             type="button"
             onClick={() => onZoomStep(-1)}
-            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-slate-500 transition-colors hover:bg-white hover:text-slate-800"
+            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-ink-500 transition-colors hover:bg-paper hover:text-ink-800"
             aria-label="缩小"
           >
             <MinusOutlined className="text-[10px]" />
           </button>
-          <span className="w-11 select-none text-center font-mono text-[11px] font-medium tabular-nums text-slate-600">
+          <span className="w-11 select-none text-center font-mono text-xs font-medium tabular-nums text-ink-600">
             {zoom === null ? `${Math.round(currentScale * 100)}%` : `${Math.round(zoom * 100)}%`}
           </span>
           <button
             type="button"
             onClick={() => onZoomStep(1)}
-            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-slate-500 transition-colors hover:bg-white hover:text-slate-800"
+            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-ink-500 transition-colors hover:bg-paper hover:text-ink-800"
             aria-label="放大"
           >
             <PlusOutlined className="text-[10px]" />
           </button>
-          <div className="mx-0.5 h-3 w-px bg-slate-200" />
+          <div className="mx-0.5 h-3 w-px bg-line" />
           <button
             type="button"
             disabled={zoom === null}
             onClick={onFit}
-            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-slate-500 transition-colors hover:bg-white hover:text-slate-800 disabled:opacity-30"
+            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-ink-500 transition-colors hover:bg-paper hover:text-ink-800 disabled:opacity-30"
             aria-label="适应窗口"
             title="适应窗口"
           >
-            <ColumnWidthOutlined className="text-[11px]" />
+            <ColumnWidthOutlined className="text-xs" />
           </button>
         </div>
 
@@ -337,9 +339,9 @@ export default function EditorToolbar({
         >
           <button
             type="button"
-            className="flex h-7 cursor-pointer items-center gap-1 rounded-md bg-blue-600 px-3 text-xs font-medium text-white transition-colors hover:bg-blue-700"
+            className="flex h-7 cursor-pointer items-center gap-1 rounded-md bg-brand px-3 text-xs font-medium text-paper transition-colors hover:bg-brand-strong"
           >
-            <ExportOutlined className="text-[11px]" />
+            <ExportOutlined className="text-xs" />
             导出
             <DownOutlined className="text-[9px] opacity-80" />
           </button>

@@ -23,12 +23,12 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
+  App as AntdApp,
   Button,
   Popover,
   Result,
   Skeleton,
   Slider,
-  message,
 } from "antd";
 import { ClearOutlined } from "@ant-design/icons";
 
@@ -39,6 +39,7 @@ import {
   getSelection,
 } from "@/api/sessions";
 import type { SessionOut } from "@/api/sessions";
+import { ApiError } from "@/api/client";
 import { invokeTool, listTools } from "@/api/tools";
 import { getHistory, redoStep, undoStep } from "@/api/history";
 import { cancelRun } from "@/api/runs";
@@ -55,12 +56,13 @@ import EditorToolbar from "@/components/editor/EditorToolbar";
 import type { CropRatio, ToolbarAction } from "@/components/editor/EditorToolbar";
 import HistoryPanel from "@/components/editor/HistoryPanel";
 import LayerPanel from "@/components/editor/LayerPanel";
+import TextStylePanel from "@/components/editor/TextStylePanel";
 import ToolPanel from "@/components/editor/ToolPanel";
 import TransformPanel from "@/components/editor/TransformPanel";
 import { RunProgress } from "@/components/RunProgress";
 import { useLoadedImages } from "@/components/editor/useLoadedImages";
 import { usePanelWidth } from "@/hooks/usePanelWidth";
-import { useRunStream } from "@/hooks/useRunStream";
+import { isStreamInterrupted, useRunStream } from "@/hooks/useRunStream";
 import type { Adjustments, Layer } from "@/domain/layerDoc";
 import {
   referencedAssetIds,
@@ -100,16 +102,32 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max);
 }
 
+/** 画布舞台低于这个宽度就提示用户腾空间（AGENTS.md：1512 下画布可见区要充足） */
+const STAGE_MIN_WIDTH = 520;
+
 export default function EditorPage() {
   const { sessionId = "" } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { message } = AntdApp.useApp();
 
+  /**
+   * 会话加载失败要分两类：
+   *   · 404（会话不存在 / 不属于当前账号）—— 重试多少次都一样，直接告诉用户
+   *   · 5xx / 网络断开 —— 多数是后端重启或抖动，值得重试 2 次
+   *
+   * 以前写死 `retry: false` 且不管什么错都渲染成「找不到这个编辑会话」：
+   * 后端重启时用户被告知工程不存在，可能误以为丢了而去删会话。
+   * 401 不重试：令牌失效时 client 已经清了 token，再打一次只会再 401。
+   */
   const session = useQuery({
     queryKey: ["session", sessionId],
     queryFn: () => getSession(sessionId),
     enabled: Boolean(sessionId),
-    retry: false,
+    retry: (failureCount, error) => {
+      if (error instanceof ApiError && error.status < 500) return false;
+      return failureCount < 2;
+    },
   });
   const tools = useQuery({ queryKey: ["tools"], queryFn: listTools });
   const history = useQuery({
@@ -118,6 +136,16 @@ export default function EditorPage() {
     enabled: Boolean(sessionId),
     retry: false,
   });
+
+  /**
+   * 文档写入进行中：任何工具调用或撤销/重做在飞都算。
+   *
+   * 后端用 `SELECT … FOR UPDATE` 把并发写串行化了，所以并发不会写坏数据；
+   * 坏的是**顺序** —— 拖完图层立刻按 Ctrl+Z，撤销的是「上一步」，拖动结果随后
+   * 才落库，用户看到的是「撤销没反应，再按一次又跳两步」。所以前端必须在
+   * 同一份状态上把住入口，而不是让三处各自的 isPending 互不知情。
+   */
+  const [historyBusy, setHistoryBusy] = useState(false);
 
   /**
    * 面板上任何改动都从这里走。
@@ -136,6 +164,12 @@ export default function EditorPage() {
     onSuccess: (result) => {
       queryClient.setQueryData(["session", sessionId], result.session);
       void queryClient.invalidateQueries({ queryKey: ["history", sessionId] });
+      // 新增文字层后自动选中该层，方便立即在画布拖动或于右侧改文案/颜色
+      if (result.tool === "add_text_layer" && result.session.doc.active_layer_id) {
+        setSelectedLayerId(result.session.doc.active_layer_id);
+        setLayersOpen(true);
+        setPanel(null);
+      }
       // 排队型工具：立即切到进度流，生成完自动采用
       if (result.run_id) setActiveRun({ id: result.run_id, tool: result.tool });
     },
@@ -175,21 +209,48 @@ export default function EditorPage() {
   const [runCardOpen, setRunCardOpen] = useState(true);
   // 用户主动取消的标记：同一终态要区分「失败」和「我点的取消」
   const manualCancel = useRef(false);
-  // 窄屏兜底：左 304 + 右 304 + 导航 56，窗口再窄画布就被挤没了
-  const [narrowScreen, setNarrowScreen] = useState(
-    () => typeof window !== "undefined" && window.innerWidth < 1152,
-  );
-  const [narrowDismissed, setNarrowDismissed] = useState(false);
+  // 左右栏拖拽/键盘调宽（松手或按键才写 localStorage）。
+  // 上限随窗口宽度变（见 usePanelWidth），所以 max 要从 hook 取，不能写死 440。
+  const {
+    width: leftPanelWidth,
+    onHandlePointerDown: onLeftPanelDrag,
+    onHandleKeyDown: onLeftPanelKey,
+    min: leftPanelMin,
+    max: leftPanelMax,
+  } = usePanelWidth("editor:leftPanelWidth", "left");
+  const {
+    width: rightPanelWidth,
+    onHandlePointerDown: onRightPanelDrag,
+    onHandleKeyDown: onRightPanelKey,
+    min: rightPanelMin,
+    max: rightPanelMax,
+  } = usePanelWidth("editor:rightPanelWidth", "right");
+  /**
+   * 窄屏兜底：看**画布舞台实际剩多宽**，而不是 window.innerWidth。
+   *
+   * 两者不等价：用户把侧栏拖到最宽、或窗口缩到一半以下时，窗口宽度可能还
+   * 远大于阈值，画布却已经被挤没了。ResizeObserver 直接量舞台容器，量到的
+   * 就是用户眼睛看到的那个宽度。
+   */
+  const [stageWidth, setStageWidth] = useState<number | null>(null);
+  const stageRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    const onResize = () => setNarrowScreen(window.innerWidth < 1152);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const node = stageRef.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (entry) setStageWidth(entry.contentRect.width);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
   }, []);
-  // 左右栏拖拽调宽（松手才写 localStorage）
-  const { width: leftPanelWidth, onHandlePointerDown: onLeftPanelDrag } =
-    usePanelWidth("editor:leftPanelWidth", "left");
-  const { width: rightPanelWidth, onHandlePointerDown: onRightPanelDrag } =
-    usePanelWidth("editor:rightPanelWidth", "right");
+  const narrowScreen = stageWidth !== null && stageWidth < STAGE_MIN_WIDTH;
+  // 关闭后不永久失效：宽度回到够用就重新武装，下次再变窄还会提示
+  const [narrowDismissedAt, setNarrowDismissedAt] = useState<number | null>(
+    null,
+  );
+  const narrowDismissed =
+    narrowDismissedAt !== null && stageWidth === narrowDismissedAt;
 
   const data = session.data as SessionOut | undefined;
   const revision = data?.revision ?? null;
@@ -239,8 +300,19 @@ export default function EditorPage() {
     void queryClient.invalidateQueries({ queryKey: ["selection", sessionId] });
   }
 
-  const undo = useMutation({ mutationFn: () => undoStep(sessionId), onSuccess: adoptHistory });
-  const redo = useMutation({ mutationFn: () => redoStep(sessionId), onSuccess: adoptHistory });
+  /**
+   * 撤销/重做：顶栏、编辑记录面板、快捷键**共用这一份** mutation。
+   *
+   * 以前 HistoryPanel 自带一套独立的 useMutation：两处的 isPending 互不可见，
+   * 面板里点一次撤销、同时按 Ctrl+Z，两条请求一前一后飞出去 = 一次退两步。
+   */
+  const timeTravel = useMutation({
+    mutationFn: (back: boolean) => (back ? undoStep(sessionId) : redoStep(sessionId)),
+    onMutate: () => setHistoryBusy(true),
+    onSuccess: adoptHistory,
+    onSettled: () => setHistoryBusy(false),
+  });
+  const docBusy = runTool.isPending || historyBusy;
 
   /**
    * 撤销/重做快捷键：Ctrl/Cmd+Z、Ctrl/Cmd+Shift+Z、Ctrl+Y ——
@@ -263,22 +335,31 @@ export default function EditorPage() {
       }
       const key = event.key.toLowerCase();
       if (key === "z" && !event.shiftKey) {
-        if (!history.data?.can_undo || undo.isPending) return;
+        if (!history.data?.can_undo || docBusy) return;
         event.preventDefault();
-        undo.mutate();
+        timeTravel.mutate(true);
       } else if (key === "y" || (key === "z" && event.shiftKey)) {
-        if (!history.data?.can_redo || redo.isPending) return;
+        if (!history.data?.can_redo || docBusy) return;
         event.preventDefault();
-        redo.mutate();
+        timeTravel.mutate(false);
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [history.data, undo.isPending, redo.isPending]);
+  }, [history.data, docBusy]);
 
   // ---- 排队任务的进度流与自动采用 ----
   const runStream = useRunStream(activeRun?.id ?? null);
+  /**
+   * 流断了但任务还没到终态（熔断 / 401 / 后端 600s 断开重连失败）。
+   *
+   * 以前这里是个死路：status 停在 null，两个 effect 都不匹配，进度卡因为
+   * `!runStream.closed` 消失得无影无踪 —— 用户以为图已经改好了，其实 worker
+   * 可能还在跑。useRunStream 断流后已用 REST 兜过一次真实状态，这里只在
+   * 「兜底也没拿到终态」时给出提示与重连入口。
+   */
+  const runInterrupted = Boolean(activeRun) && isStreamInterrupted(runStream);
 
   useEffect(() => {
     if (!activeRun || !runStream.closed || runStream.status !== "succeeded")
@@ -469,7 +550,63 @@ export default function EditorPage() {
   const hiddenLayerIds = compare && topImageLayerId ? [topImageLayerId] : null;
 
   /**
+   * 删除选中图层（统一走 remove_layer 进撤销栈），保护最后唯一图层不可删空画布。
+   */
+  const handleDeleteLayer = useCallback(
+    (layerId: string) => {
+      if (!data || docBusy) return;
+      if (data.doc.layers.length <= 1) {
+        message.info("至少保留一个图层，无法删空画布");
+        return;
+      }
+      const target = data.doc.layers.find((item) => item.id === layerId);
+      runTool.mutate(
+        { name: "remove_layer", params: { layer: layerId } },
+        {
+          onSuccess: () => {
+            if (selectedLayerId === layerId) setSelectedLayerId(null);
+            message.success(`已删除「${target?.name ?? "图层"}」，可按 Ctrl+Z 撤销`);
+          },
+        },
+      );
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data, docBusy, selectedLayerId],
+  );
+
+  /**
+   * 键盘 Delete / Backspace 删除当前明确选中的图层。
+   * 聚焦输入框/文本域/下拉框或裁剪模式下豁免，防止打字按退格误删图层。
+   */
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (cropping || !transformLayerId || docBusy) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (!data || data.doc.layers.length <= 1) return;
+      event.preventDefault();
+      handleDeleteLayer(transformLayerId);
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [cropping, transformLayerId, docBusy, data, handleDeleteLayer]);
+
+  /**
    * 裁剪模式的键盘：Esc 取消、Enter 确定。
+   *
+   * 目标豁免与撤销快捷键同款（INPUT / TEXTAREA / contentEditable 直接 return）：
+   * 监听挂在 window 上，不豁免的话，用户在左栏对话框敲回车发消息会**同时**把画布裁掉
+   * —— 一次写文档、落撤销栈的静默误操作。也不接 Shift+Enter：那是「换行」的肌肉记忆。
    *
    * 依赖里带上 cropBox / data：effect 闭包捕获的是本次渲染的 confirmCrop，
    * 不重建就会拿旧框去裁。
@@ -477,10 +614,19 @@ export default function EditorPage() {
   useEffect(() => {
     if (!cropping) return;
     const handler = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
       if (event.key === "Escape") {
         setCropping(false);
         setCropBox(null);
-      } else if (event.key === "Enter" && cropBox) {
+      } else if (event.key === "Enter" && !event.shiftKey && cropBox) {
         event.preventDefault();
         confirmCrop();
       }
@@ -495,9 +641,46 @@ export default function EditorPage() {
     [tools.data],
   );
 
-  function invoke(name: string, params: Record<string, unknown>) {
-    runTool.mutate({ name, params });
-  }
+  /**
+   * 所有工具调用的唯一入口。写入进行中**直接丢弃**，而不是排队：
+   * 排队会让「我按的撤销」在「我刚拖的图层」之后才执行，顺序还是反的；
+   * 丢弃最坏只是这一步没生效，用户会再点一次。
+   */
+  const invoke = useCallback(
+    (name: string, params: Record<string, unknown>) => {
+      if (docBusy) return;
+      runTool.mutate({ name, params });
+    },
+    // runTool.mutate 的引用在 react-query v5 里是稳定的；docBusy 必须是最新的
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [docBusy],
+  );
+
+  /**
+   * 高级工具面板的入口：多记一笔「这次是谁发起的」，好把结果说明/错误只回给那个面板。
+   * 面板本身不再持有 mutation（理由见 ToolPanel 的 onInvoke 注释）。
+   */
+  const [panelFeedback, setPanelFeedback] = useState<{
+    message: string | null;
+    error: string | null;
+  }>({ message: null, error: null });
+  const invokeFromPanel = useCallback(
+    (name: string, params: Record<string, unknown>) => {
+      if (docBusy) return;
+      setPanelFeedback({ message: null, error: null });
+      runTool.mutate(
+        { name, params },
+        {
+          onSuccess: (result) =>
+            setPanelFeedback({ message: result.message, error: null }),
+          onError: (error: Error) =>
+            setPanelFeedback({ message: null, error: error.message }),
+        },
+      );
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [docBusy],
+  );
 
   /** 只导出持久文档，编辑视图状态不参与 PNG。 */
   function exportPng() {
@@ -528,10 +711,24 @@ export default function EditorPage() {
 
   // ---------------------------------------------------------------- 画布手势
 
-  /** 拖动/缩放/旋转松手：一次手势 = 一条历史。 */
-  function handleTransform(layerId: string, patch: TransformPatch) {
-    invoke("transform_layer", { layer: layerId, ...patch });
-  }
+  /**
+   * 拖动/缩放/旋转松手：一次手势 = 一条历史。
+   *
+   * 必须 useCallback：它作为 onTransform 传给 memo 过的 LayerNode。
+   * 每次渲染新建函数的话 memo 的浅比较必然失败，笔刷涂抹时每个 mousemove
+   * 都会让所有图层重渲染（#11）。
+   */
+  /** 选中图层：同样要稳定引用，理由见 handleTransform */
+  const handleSelectLayer = useCallback((layerId: string | null) => {
+    setSelectedLayerId(layerId);
+  }, []);
+
+  const handleTransform = useCallback(
+    (layerId: string, patch: TransformPatch) => {
+      invoke("transform_layer", { layer: layerId, ...patch });
+    },
+    [invoke],
+  );
 
   /**
    * 进入裁剪：裁的是**画布**，不是某个图层。
@@ -646,6 +843,19 @@ export default function EditorPage() {
       case "split_layers":
         invoke("split_layers", { include_text: splitIncludeText });
         break;
+      case "add_text": {
+        if (!data) break;
+        const autoFontSize = Math.max(
+          24,
+          Math.min(72, Math.round(data.doc.canvas.width * 0.045)),
+        );
+        invoke("add_text_layer", {
+          text: "输入文字内容",
+          font_size: autoFontSize,
+          fill: "#ffffff",
+        });
+        break;
+      }
       default:
         break;
     }
@@ -659,7 +869,40 @@ export default function EditorPage() {
     );
   }
 
-  if (session.isError || !data) {
+  // 只有真的 404 才说「找不到」。其他任何失败（5xx、网络断开、网关超时）
+  // 都是「暂时取不到」—— 说成「不存在」会让人以为工程丢了。
+  if (session.isError) {
+    const notFound = session.error instanceof ApiError && session.error.status === 404;
+    if (!notFound) {
+      return (
+        <Result
+          status="error"
+          title="编辑会话加载失败"
+          subTitle={
+            session.error instanceof Error && session.error.message
+              ? `${session.error.message}。会话本身没有受影响，可以重试。`
+              : "网络或服务暂时不可用，会话本身没有受影响，可以重试。"
+          }
+          extra={
+            <div className="flex items-center justify-center gap-2">
+              <Button
+                type="primary"
+                loading={session.isFetching}
+                onClick={() => void session.refetch()}
+              >
+                重试
+              </Button>
+              <Link to="/assets">
+                <Button>去素材库</Button>
+              </Link>
+            </div>
+          }
+        />
+      );
+    }
+  }
+
+  if (!data) {
     return (
       <Result
         status="404"
@@ -678,7 +921,7 @@ export default function EditorPage() {
   const selectionData = selection.data ?? null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-slate-100 text-slate-900">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-soft text-dark">
       <EditorToolbar
         title={data.title || "图像编辑会话"}
         width={doc.canvas.width}
@@ -706,10 +949,11 @@ export default function EditorPage() {
         onAction={handleToolbarAction}
         canUndo={Boolean(history.data?.can_undo)}
         canRedo={Boolean(history.data?.can_redo)}
-        undoBusy={undo.isPending}
-        redoBusy={redo.isPending}
-        onUndo={() => undo.mutate()}
-        onRedo={() => redo.mutate()}
+        // 写入进行中一律禁用：工具请求在飞时撤销，撤的是上一步（见 docBusy 注释）
+        undoBusy={docBusy}
+        redoBusy={docBusy}
+        onUndo={() => timeTravel.mutate(true)}
+        onRedo={() => timeTravel.mutate(false)}
         layersOpen={layersOpen}
         onToggleLayers={() => {
           // 「图层」按钮的语义是「回到图层面板」：面板收着就打开并退出工具面板，
@@ -749,7 +993,7 @@ export default function EditorPage() {
                   message.error("重新加载失败，请稍后重试");
                 }
               }}
-              className="cursor-pointer rounded border border-amber-400 px-2 py-0.5 text-xs text-amber-700 hover:bg-amber-50"
+              className="cursor-pointer rounded border border-warn-400 px-2 py-0.5 text-xs text-warn-700 hover:bg-warn-50"
             >
               重新加载
             </button>
@@ -780,7 +1024,7 @@ export default function EditorPage() {
           type="info"
           showIcon
           closable
-          onClose={() => setNarrowDismissed(true)}
+          onClose={() => setNarrowDismissedAt(stageWidth)}
           message="当前窗口较窄，画布会被左右面板挤压。建议加宽窗口，或点顶栏「图层」收起右侧面板腾空间。"
         />
       )}
@@ -789,7 +1033,7 @@ export default function EditorPage() {
       <div className="flex min-h-0 flex-1">
         {/* 左栏：对话与 Agent 计划（可拖右缘分隔条调宽） */}
         <section
-          className="relative shrink-0 border-r border-slate-200 bg-white flex flex-col"
+          className="relative shrink-0 border-r border-line bg-paper flex flex-col"
           style={{ width: leftPanelWidth }}
         >
           <ChatPanel
@@ -797,24 +1041,34 @@ export default function EditorPage() {
             onQueuedRun={queueRun}
             onChanged={onPlanChanged}
           />
+          {/* 分隔条：可拖拽，也可 Tab 聚焦后用 ←/→ 调宽（Shift 加速，Home/End 到两端）。
+              tabIndex 是必须的 —— 否则键盘用户连聚焦都做不到。 */}
           <div
             role="separator"
+            tabIndex={0}
             aria-orientation="vertical"
             aria-label="调整对话面板宽度"
+            aria-valuemin={leftPanelMin}
+            aria-valuemax={leftPanelMax}
+            aria-valuenow={leftPanelWidth}
             onPointerDown={onLeftPanelDrag}
-            className="absolute inset-y-0 -right-[3px] z-20 w-1.5 cursor-col-resize rounded transition-colors hover:bg-blue-400/50"
+            onKeyDown={onLeftPanelKey}
+            className="absolute inset-y-0 -right-[3px] z-20 w-1.5 cursor-col-resize rounded transition-colors hover:bg-brand-400/50 focus-visible:bg-brand-400/70"
           />
         </section>
 
         {/* 中栏：沉浸式深色画布舞台 + 底部版本胶卷条。
             overflow-hidden 是最后一道闸：任何子元素意外溢出都到此为止，
             绝不让横向滚动条冒到窗口底部。 */}
-        <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-stage">
+        <section
+          ref={stageRef}
+          className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-stage"
+        >
           {(selectionMode !== "off" || cropping || selectionData) && (
-            <div className="mx-4 mt-2 flex shrink-0 items-center justify-between gap-3 rounded-md border border-blue-500/20 bg-blue-500/10 px-3 py-1.5 text-xs text-blue-300 backdrop-blur-sm">
+            <div className="mx-4 mt-2 flex shrink-0 items-center justify-between gap-3 rounded-md border border-brand-500/20 bg-brand-500/10 px-3 py-1.5 text-xs text-brand-300 backdrop-blur-sm">
               <span>
                 {cropping
-                  ? "✦ 裁剪模式：拖动框或四角调整范围，顶栏「确定」写入文档（画布尺寸不变）。"
+                  ? "✦ 裁剪模式：拖动框或四角调整范围，顶栏「确定」应用裁剪（可撤销）。"
                   : selectionMode === "point"
                     ? "✦ 点选模式：在画面上点击选中物体，然后执行消除或替换。"
                     : selectionMode === "brush"
@@ -827,7 +1081,7 @@ export default function EditorPage() {
                     placement="bottomRight"
                     content={
                       <div className="w-44 px-1 pt-1">
-                        <p className="m-0 mb-2 text-xs text-slate-500">笔刷粗细</p>
+                        <p className="m-0 mb-2 text-xs text-ink-500">笔刷粗细</p>
                         <Slider
                           min={0.005}
                           max={0.12}
@@ -846,7 +1100,7 @@ export default function EditorPage() {
                   >
                     <button
                       type="button"
-                      className="cursor-pointer rounded border border-blue-400/40 px-2 py-0.5 text-[11px] text-blue-200 hover:bg-blue-500/20"
+                      className="cursor-pointer rounded border border-brand-400/40 px-2 py-0.5 text-xs text-brand-200 hover:bg-brand-500/20"
                     >
                       粗细
                     </button>
@@ -858,7 +1112,7 @@ export default function EditorPage() {
                       type="button"
                       disabled={runTool.isPending}
                       onClick={() => invoke("erase_region", {})}
-                      className="cursor-pointer rounded border border-blue-400/40 px-2 py-0.5 text-[11px] text-blue-200 hover:bg-blue-500/20 disabled:opacity-40"
+                      className="cursor-pointer rounded border border-brand-400/40 px-2 py-0.5 text-xs text-brand-200 hover:bg-brand-500/20 disabled:opacity-40"
                     >
                       消除
                     </button>
@@ -869,7 +1123,7 @@ export default function EditorPage() {
                         setPanel("tool");
                         setLayersOpen(true);
                       }}
-                      className="cursor-pointer rounded border border-blue-400/40 px-2 py-0.5 text-[11px] text-blue-200 hover:bg-blue-500/20"
+                      className="cursor-pointer rounded border border-brand-400/40 px-2 py-0.5 text-xs text-brand-200 hover:bg-brand-500/20"
                     >
                       替换
                     </button>
@@ -877,7 +1131,7 @@ export default function EditorPage() {
                       type="button"
                       disabled={removeSelection.isPending}
                       onClick={() => removeSelection.mutate()}
-                      className="flex cursor-pointer items-center gap-1 rounded border border-blue-400/40 px-2 py-0.5 text-[11px] text-blue-200 hover:bg-blue-500/20 disabled:opacity-40"
+                      className="flex cursor-pointer items-center gap-1 rounded border border-brand-400/40 px-2 py-0.5 text-xs text-brand-200 hover:bg-brand-500/20 disabled:opacity-40"
                     >
                       <ClearOutlined className="text-[10px]" />
                       清除选区
@@ -891,7 +1145,7 @@ export default function EditorPage() {
           {/* 画布中央区域：CanvasStage 自己吃满宽高做 fit（宽高都要算） */}
           <div className="relative min-h-0 flex-1 overflow-hidden p-3">
             {cropping && (
-              <div className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 whitespace-nowrap rounded-md bg-zinc-900/85 px-3 py-1 text-[11px] text-zinc-100 shadow-lg backdrop-blur-sm">
+              <div className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 whitespace-nowrap rounded-md bg-stage-900/85 px-3 py-1 text-xs text-stage-100 shadow-lg backdrop-blur-sm">
                 拖动裁剪框，点「确定」应用 · Esc 取消
               </div>
             )}
@@ -900,6 +1154,7 @@ export default function EditorPage() {
                 images={images}
                 loading={pending}
                 zoom={zoom}
+                onZoomStep={stepZoom}
                 onScaleChange={setCurrentScale}
                 selectionMode={selectionMode}
                 brushRadius={brushRadius}
@@ -910,8 +1165,9 @@ export default function EditorPage() {
                 failedAssetIds={failedAssetIds}
                 selectedLayerId={transformLayerId}
                 previewAdjustments={previewAdjustments}
-                onSelectLayer={(layerId) => setSelectedLayerId(layerId)}
+                onSelectLayer={handleSelectLayer}
                 onTransform={handleTransform}
+                commitDisabled={docBusy}
                 cropMode={cropping}
                 cropBox={cropBox}
                 cropRatio={CROP_RATIOS[cropRatio]}
@@ -934,17 +1190,18 @@ export default function EditorPage() {
               />
 
             {/* 排队任务进度卡：右下角、可收成胶囊。
-                深色卡片里 RunProgress 的浅色文字类要一起翻过来，否则「准备中」几乎看不见。 */}
-            {activeRun && !runStream.closed && (
+                深色卡片里 RunProgress 的浅色文字类要一起翻过来，否则「准备中」几乎看不见。
+                流中断时卡片不能消失 —— 换成「连接中断 + 重试」，用户才知道图还没改完。 */}
+            {activeRun && (!runStream.closed || runInterrupted) && (
               <div className="absolute bottom-4 right-4 z-30">
                 {runCardOpen ? (
                   <div
                     role="status"
                     aria-live="polite"
-                    className="w-64 rounded-lg border border-zinc-700/80 bg-zinc-900/95 p-3 shadow-2xl backdrop-blur-md [&_.text-faint]:text-zinc-500 [&_.text-ink]:text-zinc-200 [&_.text-muted]:text-zinc-400"
+                    className="w-64 rounded-lg border border-stage-700/80 bg-stage-900/95 p-3 shadow-2xl backdrop-blur-md [&_.text-ink]:text-stage-200 [&_.text-muted]:text-stage-muted"
                   >
                     <div className="mb-2 flex items-center justify-between gap-3">
-                      <span className="text-[11px] font-medium text-zinc-300">
+                      <span className="text-xs font-medium text-stage-300">
                         {activeToolLabel ? `${activeToolLabel}处理中` : "AI 处理中"}
                       </span>
                       <div className="flex items-center gap-2">
@@ -952,34 +1209,57 @@ export default function EditorPage() {
                           type="button"
                           onClick={cancelActiveRun}
                           disabled={cancelQueuedRun.isPending}
-                          className="cursor-pointer text-[11px] text-zinc-500 transition-colors hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-50"
+                          className="cursor-pointer text-xs text-stage-muted transition-colors hover:text-danger-300 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {cancelQueuedRun.isPending ? "取消中…" : "取消"}
                         </button>
                         <button
                           type="button"
                           onClick={() => setRunCardOpen(false)}
-                          className="cursor-pointer text-[11px] text-zinc-500 transition-colors hover:text-zinc-300"
+                          className="cursor-pointer text-xs text-stage-muted transition-colors hover:text-stage-200"
                         >
                           收起
                         </button>
                       </div>
                     </div>
-                    <RunProgress
-                      status={runStream.status}
-                      progress={runStream.progress}
-                      stage={runStream.stage}
-                    />
+                    {runInterrupted ? (
+                      <>
+                        <p className="m-0 text-xs leading-relaxed text-warn-300">
+                          进度连接已中断，任务可能仍在处理。画布尚未改动。
+                        </p>
+                        <div className="mt-2 flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={runStream.reconnect}
+                            className="cursor-pointer rounded bg-stage-800 px-2 py-1 text-xs text-stage-200 transition-colors hover:bg-stage-700"
+                          >
+                            重新连接
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <RunProgress
+                        status={runStream.status}
+                        progress={runStream.progress}
+                        stage={runStream.stage}
+                      />
+                    )}
                   </div>
                 ) : (
                   <button
                     type="button"
                     onClick={() => setRunCardOpen(true)}
-                    className="flex cursor-pointer items-center gap-2 rounded-full border border-zinc-700/80 bg-zinc-900/95 px-3 py-1.5 text-[11px] text-zinc-300 shadow-lg backdrop-blur-md transition-colors hover:text-white"
+                    className="flex cursor-pointer items-center gap-2 rounded-full border border-stage-700/80 bg-stage-900/95 px-3 py-1.5 text-xs text-stage-300 shadow-lg backdrop-blur-md transition-colors hover:text-paper"
                   >
-                    <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-blue-400" />
+                    <span
+                      className={`inline-block h-1.5 w-1.5 rounded-full ${
+                        runInterrupted ? "bg-warn-400" : "animate-pulse bg-brand-400"
+                      }`}
+                    />
                     {activeToolLabel ?? "AI 处理中"} ·{" "}
-                    {Math.round(runStream.progress)}%
+                    {runInterrupted
+                      ? "连接中断"
+                      : `${Math.round(runStream.progress)}%`}
                   </button>
                 )}
               </div>
@@ -1002,7 +1282,7 @@ export default function EditorPage() {
               type="button"
               onClick={() => setLayersOpen(true)}
               title="展开图层面板"
-              className="absolute right-0 top-1/2 z-30 -translate-y-1/2 cursor-pointer rounded-l-md border border-r-0 border-slate-200 bg-white py-3 pl-1.5 pr-1 text-[11px] text-slate-500 shadow-md transition-colors hover:text-slate-900 [writing-mode:vertical-rl]"
+              className="absolute right-0 top-1/2 z-30 -translate-y-1/2 cursor-pointer rounded-l-md border border-r-0 border-line bg-paper py-3 pl-1.5 pr-1 text-xs text-ink-500 shadow-md transition-colors hover:text-dark [writing-mode:vertical-rl]"
             >
               图层
             </button>
@@ -1012,18 +1292,23 @@ export default function EditorPage() {
         {/* 右栏：检查器面板（图层 / 变换 / 工具 / 属性 / 编辑记录，可拖左缘分隔条调宽） */}
         {layersOpen && (
           <aside
-            className="relative shrink-0 border-l border-slate-200 bg-white space-y-4 overflow-y-auto p-3.5"
+            className="relative shrink-0 border-l border-line bg-paper space-y-4 overflow-y-auto p-3.5"
             style={{ width: rightPanelWidth }}
           >
             <div
               role="separator"
+              tabIndex={0}
               aria-orientation="vertical"
               aria-label="调整检查器面板宽度"
+              aria-valuemin={rightPanelMin}
+              aria-valuemax={rightPanelMax}
+              aria-valuenow={rightPanelWidth}
               onPointerDown={onRightPanelDrag}
-              className="absolute inset-y-0 -left-[3px] z-20 w-1.5 cursor-col-resize rounded transition-colors hover:bg-blue-400/50"
+              onKeyDown={onRightPanelKey}
+              className="absolute inset-y-0 -left-[3px] z-20 w-1.5 cursor-col-resize rounded transition-colors hover:bg-brand-400/50 focus-visible:bg-brand-400/70"
             />
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold tracking-wide text-slate-400">
+              <span className="text-xs font-semibold tracking-wide text-muted">
                 检查器
               </span>
               <button
@@ -1031,7 +1316,7 @@ export default function EditorPage() {
                 onClick={() => setLayersOpen(false)}
                 title="收起面板（右侧留出画布空间）"
                 aria-label="收起面板"
-                className="h-6 w-6 cursor-pointer rounded text-sm leading-none text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                className="h-6 w-6 cursor-pointer rounded text-sm leading-none text-muted transition-colors hover:bg-soft hover:text-ink-700"
               >
                 »
               </button>
@@ -1039,7 +1324,7 @@ export default function EditorPage() {
             {panel === "adjust" && selectedLayer && selectedLayer.type === "image" ? (
               <section>
                 <div className="mb-2 flex items-center justify-between">
-                  <h2 className="m-0 text-xs font-semibold text-slate-800">
+                  <h2 className="m-0 text-xs font-semibold text-ink-800">
                     调色 · {selectedLayer.name}
                   </h2>
                   <button
@@ -1048,7 +1333,7 @@ export default function EditorPage() {
                       setPanel(null);
                       setAdjustPreview(null);
                     }}
-                    className="cursor-pointer text-[11px] text-slate-400 hover:text-slate-700"
+                    className="cursor-pointer text-xs text-muted hover:text-ink-700"
                   >
                     收起
                   </button>
@@ -1070,14 +1355,14 @@ export default function EditorPage() {
             ) : (
               <>
                 <section>
-                  <h2 className="mb-2 text-[11px] font-semibold tracking-wider text-slate-400">
+                  <h2 className="mb-2 text-xs font-semibold tracking-wider text-muted">
                     图层
                   </h2>
                   <LayerPanel
                     doc={doc}
                     selectedId={selectedLayer?.id ?? null}
                     onSelect={setSelectedLayerId}
-                    busy={runTool.isPending}
+                    busy={docBusy}
                     onToggleVisible={(layerId, visible) =>
                       invoke("set_layer_visible", { layer: layerId, visible })
                     }
@@ -1086,41 +1371,67 @@ export default function EditorPage() {
                     }
                     onEditText={(layerId) => {
                       setSelectedLayerId(layerId);
-                      setToolName("set_layer_text");
-                      setPanel("tool");
+                      setPanel(null);
                     }}
+                    onDelete={handleDeleteLayer}
+                    onRename={(layerId, name) =>
+                      invoke("rename_layer", { layer: layerId, name })
+                    }
                     splitIncludeText={splitIncludeText}
                     onSplitIncludeTextChange={setSplitIncludeText}
                   />
                 </section>
 
+                {selectedLayer?.type === "text" && (
+                  <section>
+                    <h2 className="mb-2 text-xs font-semibold tracking-wider text-muted">
+                      文字样式
+                    </h2>
+                    <TextStylePanel
+                      layer={selectedLayer}
+                      onInvoke={invoke}
+                      busy={docBusy}
+                    />
+                  </section>
+                )}
+
                 <section>
-                  <h2 className="mb-2 text-[11px] font-semibold tracking-wider text-slate-400">
+                  <h2 className="mb-2 text-xs font-semibold tracking-wider text-muted">
                     变换
                   </h2>
-                  <TransformPanel doc={doc} layer={selectedLayer} onInvoke={invoke} />
+                  <TransformPanel
+                    doc={doc}
+                    layer={selectedLayer}
+                    onInvoke={invoke}
+                    busy={docBusy}
+                  />
                 </section>
 
                 <section>
-                  <h2 className="mb-2 text-[11px] font-semibold tracking-wider text-slate-400">
+                  <h2 className="mb-2 text-xs font-semibold tracking-wider text-muted">
                     工具
                   </h2>
                   <ToolPanel
-                    sessionId={sessionId}
                     selectedLayer={selectedLayer}
                     selected={panel === "tool" ? toolName : null}
                     onSelect={(name) => {
                       setToolName(name || null);
                       setPanel(name ? "tool" : null);
                     }}
-                    onQueuedRun={queueRun}
+                    // 复用 EditorPage 的 runTool：ToolPanel 自带的那套 mutation
+                    // 不会更新 EditorPage 的 runTool.isPending，顶栏和画布都以为
+                    // 「空闲」，于是这里执行的同时还能拖图层 / 撤销。
+                    busy={docBusy}
+                    onInvoke={invokeFromPanel}
+                    result={panelFeedback.message}
+                    error={panelFeedback.error}
                   />
                 </section>
               </>
             )}
 
-            <section className="pt-1 border-t border-slate-100">
-              <h2 className="mb-2 text-[11px] font-semibold tracking-wider text-slate-400">
+            <section className="pt-1 border-t border-soft">
+              <h2 className="mb-2 text-xs font-semibold tracking-wider text-muted">
                 属性
               </h2>
               <dl className="m-0 space-y-1 text-xs">
@@ -1135,8 +1446,8 @@ export default function EditorPage() {
                     key={key}
                     className="flex items-center justify-between py-0.5"
                   >
-                    <dt className="text-slate-400 text-[11px]">{key}</dt>
-                    <dd className="m-0 font-mono text-[11px] text-slate-700 tabular-nums font-medium">
+                    <dt className="text-muted text-xs">{key}</dt>
+                    <dd className="m-0 font-mono text-xs text-ink-700 tabular-nums font-medium">
                       {value}
                     </dd>
                   </div>
@@ -1144,8 +1455,15 @@ export default function EditorPage() {
               </dl>
             </section>
 
-            <section className="pt-1 border-t border-slate-100">
-              <HistoryPanel sessionId={sessionId} />
+            <section className="pt-1 border-t border-soft">
+              <HistoryPanel
+                sessionId={sessionId}
+                canUndo={Boolean(history.data?.can_undo)}
+                canRedo={Boolean(history.data?.can_redo)}
+                busy={docBusy}
+                onUndo={() => timeTravel.mutate(true)}
+                onRedo={() => timeTravel.mutate(false)}
+              />
             </section>
           </aside>
         )}

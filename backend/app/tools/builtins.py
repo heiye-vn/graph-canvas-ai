@@ -261,11 +261,18 @@ class TransformLayerParams(LayerRef):
         default=None, ge=-360, le=360, description="旋转角度（绕图层中心）",
         json_schema_extra={"label": "角度"},
     )
+    font_size: int | None = Field(
+        default=None,
+        gt=0,
+        le=512,
+        description="文字层等比缩放后的字号（界面手势回填）",
+        json_schema_extra={"label": "字号", "agent_hidden": True},
+    )
 
 
 async def transform_layer(params: TransformLayerParams, ctx: ToolContext) -> ToolResult:
     layer = _target(ctx, params.layer)
-    patch = {
+    transform_patch = {
         key: value
         for key, value in {
             "x": params.x,
@@ -276,10 +283,18 @@ async def transform_layer(params: TransformLayerParams, ctx: ToolContext) -> Too
         }.items()
         if value is not None
     }
-    if not patch:
+    update_patch: dict[str, Any] = {}
+    if transform_patch:
+        update_patch["transform"] = transform_patch
+    if params.font_size is not None and layer.type == "text" and layer.text is not None:
+        update_patch["text"] = {
+            **layer.text.model_dump(),
+            "font_size": params.font_size,
+        }
+    if not update_patch:
         raise ToolError("没有需要修改的变换参数", code="no_params")
 
-    doc = L.update_layer(ctx.doc, layer.id, {"transform": patch})
+    doc = L.update_layer(ctx.doc, layer.id, update_patch)
     return ToolResult(doc, f"「{layer.name}」的变换已更新")
 
 
@@ -440,6 +455,42 @@ async def flip_layer(params: FlipLayerParams, ctx: ToolContext) -> ToolResult:
 # ------------------------------------------------------------------ 增删图层
 
 
+def _estimate_text_box(
+    text: str,
+    font_size: int,
+    canvas_width: int,
+    canvas_height: int,
+) -> tuple[int, int]:
+    """按文案与字号估算紧凑且不会裁切的文本框尺寸（画布像素）。
+
+    以前 add_text_layer 留空 width/height，渲染层会回退为整张画布尺寸并垂直居中，
+    导致传入偏下坐标（如 y=480）时文字中心直接掉出画布底部不可见。
+    """
+    raw_lines = text.splitlines() or [text]
+    max_box_w = max(120, int(canvas_width * 0.85))
+    pad_x = max(24, int(font_size * 0.6))
+    pad_y = max(16, int(font_size * 0.4))
+
+    def _line_width(line: str) -> float:
+        total = 0.0
+        for ch in line:
+            total += 0.62 * font_size if ord(ch) < 128 else 1.05 * font_size
+        return total
+
+    widest = max((_line_width(line) for line in raw_lines), default=float(font_size * 4))
+    box_w = min(max_box_w, max(int(font_size * 2.5), int(round(widest)) + pad_x))
+    usable_w = max(font_size, box_w - pad_x)
+
+    wrapped_lines = 0
+    for line in raw_lines:
+        w = max(1.0, _line_width(line))
+        wrapped_lines += max(1, int((w + usable_w - 1) // usable_w))
+
+    line_h = font_size * 1.35
+    box_h = min(canvas_height, max(int(font_size * 1.5), int(round(wrapped_lines * line_h)) + pad_y))
+    return box_w, box_h
+
+
 class AddTextLayerParams(BaseModel):
     text: str = Field(
         default="", min_length=1, max_length=2000, description="文字内容",
@@ -450,20 +501,47 @@ class AddTextLayerParams(BaseModel):
         json_schema_extra={"label": "字号"},
     )
     fill: str = Field(
-        default="#171917", pattern=r"^#[0-9a-fA-F]{6}$", description="文字颜色，如 #171917",
+        default="#ffffff", pattern=r"^#[0-9a-fA-F]{6}$",
+        description="文字颜色，如 #ffffff（深色背景建议浅色，浅色背景建议深色）",
         json_schema_extra={"label": "颜色"},
     )
-    x: float = Field(default=0, description="横坐标", json_schema_extra={"label": "X"})
-    y: float = Field(default=0, description="纵坐标", json_schema_extra={"label": "Y"})
+    x: float | None = Field(
+        default=None, description="左上角横坐标（不填则水平居中）",
+        json_schema_extra={"label": "X"},
+    )
+    y: float | None = Field(
+        default=None, description="左上角纵坐标（不填则垂直居中）",
+        json_schema_extra={"label": "Y"},
+    )
+    width: float | None = Field(
+        default=None, gt=0, le=8192, description="文本框宽度（不填自动计算）",
+        json_schema_extra={"label": "宽度", "agent_hidden": True},
+    )
+    height: float | None = Field(
+        default=None, gt=0, le=8192, description="文本框高度（不填自动计算）",
+        json_schema_extra={"label": "高度", "agent_hidden": True},
+    )
 
 
 async def add_text_layer(params: AddTextLayerParams, ctx: ToolContext) -> ToolResult:
     from app.schemas.layer_doc import Layer
 
+    canvas_w = ctx.doc.canvas.width
+    canvas_h = ctx.doc.canvas.height
+    est_w, est_h = _estimate_text_box(params.text, params.font_size, canvas_w, canvas_h)
+    width = float(params.width) if params.width is not None else float(est_w)
+    height = float(params.height) if params.height is not None else float(est_h)
+
+    max_x = max(0.0, canvas_w - width)
+    max_y = max(0.0, canvas_h - height)
+    x = round((canvas_w - width) / 2) if params.x is None else min(max(0.0, params.x), max_x)
+    y = round((canvas_h - height) / 2) if params.y is None else min(max(0.0, params.y), max_y)
+
+    layer_name = params.text.strip().splitlines()[0][:12] if params.text.strip() else "文字层"
     layer = Layer(
-        name="文字层",
+        name=layer_name or "文字层",
         type="text",
-        transform=Transform(x=params.x, y=params.y),
+        transform=Transform(x=x, y=y, width=width, height=height),
         text=TextContent(text=params.text, font_size=params.font_size, fill=params.fill),
     )
     doc = L.set_active_layer(L.add_layer(ctx.doc, layer), layer.id)

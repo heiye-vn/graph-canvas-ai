@@ -27,6 +27,11 @@ WHITE = (255, 255, 255, 255)
 TRANSPARENT = (0, 0, 0, 0)
 
 _FONT_PATHS = (
+    "/System/Library/Fonts/PingFang.ttc",
+    "/System/Library/Fonts/STHeiti Medium.ttc",
+    "/System/Library/Fonts/STHeiti Light.ttc",
+    "/System/Library/Fonts/Hiragino Sans GB.ttc",
+    "/Library/Fonts/Arial Unicode.ttf",
     "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
     "/usr/share/fonts/truetype/wqy/wqy-microhei.ttf",
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
@@ -211,30 +216,65 @@ def _adjust_numpy(pixels, adj) -> Image.Image:
     return Image.fromarray(out, mode="RGBA")
 
 
-def _composite_text(canvas: Image.Image, layer: Layer) -> None:
-    """文字层的近似渲染：M7 会重构文字层，这里只求「拍平结果大致像」。
+def _wrap_text(draw: ImageDraw.ImageDraw, content: str, font, max_width: int) -> list[str]:
+    """按框宽折行，与前端 KonvaText 的自动换行对齐。"""
+    lines: list[str] = []
+    for paragraph in content.splitlines() or [""]:
+        if not paragraph:
+            lines.append("")
+            continue
+        current = ""
+        for ch in paragraph:
+            candidate = current + ch
+            box = draw.textbbox((0, 0), candidate, font=font)
+            if current and (box[2] - box[0]) > max_width:
+                lines.append(current)
+                current = ch
+            else:
+                current = candidate
+        if current:
+            lines.append(current)
+    return lines or [content]
 
-    定位用图层中心 + 水平垂直居中，与前端的对齐方式一致到「看得过去」的程度。
-    """
+
+def _composite_text(canvas: Image.Image, layer: Layer) -> None:
+    """文字层渲染：在文本框内按宽折行并水平垂直居中，对齐前端 CanvasStage。"""
     content = (layer.text.text if layer.text else layer.name).strip()
     if not content:
         return
-    width = max(1, int(layer.transform.width or canvas.width))
     font_size = layer.text.font_size if layer.text else 48
-    height = max(1, int(layer.transform.height or max(48, font_size)))
+    width = max(8, int(round(layer.transform.width or canvas.width)))
+    height = max(12, int(round(layer.transform.height or max(48, font_size * 1.5))))
     source = Image.new("RGBA", (width, height), TRANSPARENT)
     draw = ImageDraw.Draw(source)
-    font = _font(layer.text.font_size if layer.text else 48)
+    font = _font(font_size)
     color = _rgba(layer.text.fill if layer.text else "#171917")
-    box = draw.textbbox((0, 0), content, font=font)
-    text_w, text_h = box[2] - box[0], box[3] - box[1]
-    x = (width - text_w) / 2 - box[0]
-    y = (height - text_h) / 2 - box[1]
-    draw.text((x, y), content, font=font, fill=color)
-    _place(canvas, layer, source)
+
+    lines = _wrap_text(draw, content, font, max(8, width - 4))
+    metrics: list[tuple[str, int, int, int, int]] = []
+    for line in lines:
+        box = draw.textbbox((0, 0), line or " ", font=font)
+        metrics.append((line, box[0], box[1], box[2] - box[0], max(font_size, box[3] - box[1])))
+
+    line_gap = max(2, int(round(font_size * 0.2)))
+    total_h = sum(item[4] for item in metrics) + line_gap * max(0, len(metrics) - 1)
+    cursor_y = (height - total_h) / 2
+    for line, left_off, top_off, text_w, text_h in metrics:
+        x = (width - text_w) / 2 - left_off
+        y = cursor_y - top_off
+        draw.text((x, y), line, font=font, fill=color)
+        cursor_y += text_h + line_gap
+
+    _place(canvas, layer, source, box_size=(width, height))
 
 
-def _place(canvas: Image.Image, layer: Layer, source: Image.Image) -> None:
+def _place(
+    canvas: Image.Image,
+    layer: Layer,
+    source: Image.Image,
+    *,
+    box_size: tuple[int, int] | None = None,
+) -> None:
     """变换落位：flip → 缩放 → 透明度 → 旋转（绕中心）→ 贴到画布。"""
     transform = layer.transform
     if transform.flip_x:
@@ -252,8 +292,10 @@ def _place(canvas: Image.Image, layer: Layer, source: Image.Image) -> None:
             -transform.rotation, expand=True, resample=Image.Resampling.BICUBIC
         )
 
-    center_x = transform.x + (layer.transform.width or canvas.width) / 2
-    center_y = transform.y + (layer.transform.height or canvas.height) / 2
+    base_w = box_size[0] if box_size is not None else (layer.transform.width or canvas.width)
+    base_h = box_size[1] if box_size is not None else (layer.transform.height or canvas.height)
+    center_x = transform.x + base_w / 2
+    center_y = transform.y + base_h / 2
     left = int(round(center_x - source.width / 2))
     top = int(round(center_y - source.height / 2))
     _paste(canvas, source, left, top)

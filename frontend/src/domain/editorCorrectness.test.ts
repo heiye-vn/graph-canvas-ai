@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement } from 'react'
 import type { Layer, LayerDocument } from './layerDoc'
 
@@ -32,7 +32,6 @@ import AdjustPanel from '@/components/editor/AdjustPanel'
 import ToolPanel from '@/components/editor/ToolPanel'
 import * as canvas from '@/components/editor/CanvasStage'
 import { useLoadedImages } from '@/components/editor/useLoadedImages'
-import { invokeTool } from '@/api/tools'
 
 function hooks<T>(render: () => T) {
   const slots: any[] = []
@@ -80,6 +79,20 @@ function layer(id = 'bottom'): Layer {
 function doc(): LayerDocument { return { version: 1, canvas: { width: 100, height: 80, background: '#ffffff' }, layers: [layer(), layer('top')], active_layer_id: null } }
 const image = () => ({ complete: true, naturalWidth: 100, naturalHeight: 80 }) as HTMLImageElement
 const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
+
+// AdjustPanel 把预览回调合并到 requestAnimationFrame（一次拖动每帧能产生好几个
+// mousemove，逐个 setState 会重跑整条像素链路）。这个测试环境是纯 Node、没有 rAF，
+// 用替身把回调攒进队列，由 flushFrames() 手动执行。
+// 必须在 beforeEach 里装：afterEach 的 vi.unstubAllGlobals() 会把模块级装的替身删掉，
+// 第二个用例起就没有 rAF 了。
+let rafQueue: FrameRequestCallback[] = []
+/** 把排队中的 rAF 回调全部执行掉 */
+const flushFrames = () => { const queued = rafQueue; rafQueue = []; queued.forEach((cb) => cb(0)) }
+beforeEach(() => {
+  rafQueue = []
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { rafQueue.push(cb); return rafQueue.length })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => { rafQueue[id - 1] = () => {} })
+})
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
 
 describe('调色持久值与撤销', () => {
@@ -98,6 +111,9 @@ describe('调色持久值与撤销', () => {
     const preview = vi.fn()
     const view = hooks(() => AdjustPanel({ layer: target, onPreview: preview, onApply: vi.fn() }))
     nodes(view.render(), 'Slider')[0].props.onChange(60)
+    // 预览被合并到 rAF：滑杆值立刻更新，预览回调要等这一帧
+    flushFrames()
+    expect(preview).toHaveBeenLastCalledWith({ ...zero, brightness: 60 })
     target = { ...target, adjustments: { ...target.adjustments } }
     expect(nodes(view.render(), 'Slider')[0].props.value).toBe(60)
     target = { ...target, adjustments: { ...zero, brightness: 10 } }
@@ -111,31 +127,35 @@ describe('工具选层绑定', () => {
   it('改文案使用选中层 id 和原文，换层后清掉上一层草稿', async () => {
     runtime.query = { items: [tool] }
     let target = { ...layer('text-a'), type: 'text' as const, text: { text: '原文 A', font_size: 24, fill: '#000000' } }
-    const view = hooks(() => ToolPanel({ sessionId: 's', selected: 'set_layer_text', selectedLayer: target } as any))
+    // ToolPanel 不再自己发请求：它把工具名和参数交给父级（onInvoke），
+    // 父级那一份 mutation 才是唯一入口（见 ToolPanel 的 onInvoke 注释）。
+    const onInvoke = vi.fn()
+    const view = hooks(() => ToolPanel({ selected: 'set_layer_text', selectedLayer: target, onInvoke } as any))
     let tree = view.render()
     const textField = tree!.props.children.flat(Infinity).find((node: any) => node?.props?.param?.name === 'text')
     expect(textField.props.value).toBe('原文 A')
     textField.props.onChange('草稿 A')
     view.render()
-    await runtime.mutation.mutationFn()
-    expect(invokeTool).toHaveBeenLastCalledWith('set_layer_text', 's', expect.objectContaining({ layer: 'text-a', text: '草稿 A' }))
+    nodes(view.render(), 'Button')[0].props.onClick()
+    expect(onInvoke).toHaveBeenLastCalledWith('set_layer_text', expect.objectContaining({ layer: 'text-a', text: '草稿 A' }))
     target = { ...target, id: 'text-b', text: { ...target.text, text: '原文 B' } }
     tree = view.render()
     expect(tree).toBeTruthy()
-    await runtime.mutation.mutationFn()
-    expect(invokeTool).toHaveBeenLastCalledWith('set_layer_text', 's', expect.objectContaining({ layer: 'text-b', text: '原文 B' }))
+    nodes(view.render(), 'Button')[0].props.onClick()
+    expect(onInvoke).toHaveBeenLastCalledWith('set_layer_text', expect.objectContaining({ layer: 'text-b', text: '原文 B' }))
   })
   it('普通图层工具显式绑定选中层，不回落到最上层', async () => {
     runtime.query = { items: [{ ...tool, name: 'rename_layer' }] }
-    const view = hooks(() => ToolPanel({ sessionId: 's', selected: 'rename_layer', selectedLayer: layer('bottom') }))
+    const onInvoke = vi.fn()
+    const view = hooks(() => ToolPanel({ selected: 'rename_layer', selectedLayer: layer('bottom'), onInvoke } as any))
     view.render()
-    await runtime.mutation.mutationFn()
-    expect(invokeTool).toHaveBeenLastCalledWith('rename_layer', 's', { layer: 'bottom' })
+    nodes(view.render(), 'Button')[0].props.onClick()
+    expect(onInvoke).toHaveBeenLastCalledWith('rename_layer', { layer: 'bottom' })
   })
   it('未选层或非文字层时禁止改文案', () => {
     runtime.query = { items: [tool] }
     let target: Layer | null = layer()
-    const view = hooks(() => ToolPanel({ sessionId: 's', selected: 'set_layer_text', selectedLayer: target }))
+    const view = hooks(() => ToolPanel({ selected: 'set_layer_text', selectedLayer: target, onInvoke: vi.fn() } as any))
     expect(nodes(view.render(), 'Button')[0].props.disabled).toBe(true)
     target = null
     expect(nodes(view.render(), 'Button')[0].props.disabled).toBe(true)
@@ -143,7 +163,7 @@ describe('工具选层绑定', () => {
   it('关闭受控工具后不从 localName 复活', () => {
     runtime.query = { items: [{ ...tool, name: 'rename_layer' }] }
     let selected: string | null = null
-    const view = hooks(() => ToolPanel({ sessionId: 's', selected, onSelect: (name) => { selected = name || null } }))
+    const view = hooks(() => ToolPanel({ selected, onSelect: (name: string) => { selected = name || null } } as any))
     nodes(view.render(), 'Select')[0].props.onChange('rename_layer')
     view.render()
     selected = null
@@ -235,6 +255,94 @@ describe('图片重新加载', () => {
   })
 })
 
+describe('笔刷笔迹提交时机（#7）', () => {
+  // 真实组件 + 桩掉的 react-konva：渲染出来的 Stage 元素带着真实的 onMouseDown /
+  // onMouseMove / onMouseUp / onMouseLeave。指针位置由 stage.current.getPointerPosition 给出。
+  function renderBrushStage(onStrokeEnd: (points: any[]) => void) {
+    const pointer = { x: 0, y: 0 }
+    runtime.stage = {
+      getPointerPosition: () => pointer,
+      container: () => ({ style: {}, addEventListener: vi.fn(), removeEventListener: vi.fn(), setPointerCapture: vi.fn() }),
+      on: vi.fn(), off: vi.fn(), width: vi.fn(() => 100), height: vi.fn(() => 80),
+    }
+    // CanvasStage 真实渲染时会挂键盘/指针监听（空格拖拽平移）并用 ResizeObserver 量容器；
+    // 纯 Node 里没有这些全局量，按最小可用替身补上。
+    vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn(), devicePixelRatio: 1, innerWidth: 1280 })
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    // zoom: 1 → scale 固定为 1（不依赖 ResizeObserver 量容器），指针归一化就是 x/100、y/80
+    const view = hooks(() => (canvas as any).default({
+      doc: doc(), images: { bottom: image(), top: image() },
+      zoom: 1, selectionMode: 'brush', onStrokeEnd,
+      // 不传 stageRef 的话组件用自己内部的 ref（current 恒为 null），指针位置取不到
+      stageRef: { current: runtime.stage },
+    }))
+    const stageEl = nodes(view.render(), 'Stage')[0]
+    expect(stageEl).toBeDefined()
+    return {
+      pointer,
+      moveTo: (x: number, y: number) => { pointer.x = x; pointer.y = y; stageEl.props.onMouseMove() },
+      down: () => stageEl.props.onMouseDown(),
+      up: () => stageEl.props.onMouseUp(),
+      leave: () => stageEl.props.onMouseLeave(),
+      view,
+    }
+  }
+
+  it('滑出画布丢弃半截笔迹，松开鼠标才提交完整一笔', () => {
+    const onStrokeEnd = vi.fn()
+    const s = renderBrushStage(onStrokeEnd)
+
+    // 正常一笔：按下 → 移动 3 次 → 松手，4 个点都要提交（起点不能丢）
+    s.pointer.x = 10; s.pointer.y = 10
+    s.down()
+    s.moveTo(20, 20); s.moveTo(30, 30); s.moveTo(40, 40)
+    s.up()
+    expect(onStrokeEnd).toHaveBeenCalledTimes(1)
+    expect(onStrokeEnd.mock.calls[0][0]).toHaveLength(4)
+    expect(onStrokeEnd.mock.calls[0][0][0]).toEqual({ x: 0.1, y: 0.125 })
+
+    // 手抖滑出画布：这一笔必须整个丢掉，不能提交半截
+    onStrokeEnd.mockClear()
+    s.pointer.x = 50; s.pointer.y = 50
+    s.down()
+    s.moveTo(60, 60); s.moveTo(70, 70)
+    s.leave()
+    expect(onStrokeEnd).not.toHaveBeenCalled()
+
+    // 滑出之后松手也不能把丢掉的那笔补提交
+    s.up()
+    expect(onStrokeEnd).not.toHaveBeenCalled()
+
+    // 下一笔不受影响
+    s.pointer.x = 5; s.pointer.y = 5
+    s.down()
+    s.moveTo(6, 6)
+    s.up()
+    expect(onStrokeEnd).toHaveBeenCalledTimes(1)
+    expect(onStrokeEnd.mock.calls[0][0]).toHaveLength(2)
+
+    s.view.dispose()
+  })
+
+  it('丢弃后预览折线也一并清掉，滑出时排队的那一帧不会把笔迹画回来', () => {
+    const onStrokeEnd = vi.fn()
+    const s = renderBrushStage(onStrokeEnd)
+    s.pointer.x = 10; s.pointer.y = 10
+    s.down()
+    s.moveTo(20, 20)
+    // 移动已排了一帧 rAF（预览还没画出来）
+    const lines = () => nodes(runtime.rendered, 'Line').filter((node: any) => Array.isArray(node.props.points) && node.props.points.length > 0 && node.props.stroke !== undefined)
+    expect(lines()).toHaveLength(0)
+    s.leave()
+    // endStroke 取消了排队的那一帧：现在执行队列里剩下的回调也不能画出笔迹
+    flushFrames()
+    s.view.render()
+    expect(lines()).toHaveLength(0)
+    expect(onStrokeEnd).not.toHaveBeenCalled()
+    s.view.dispose()
+  })
+})
+
 describe('纯文档 PNG 导出', () => {
   it('独立原分辨率 Stage 只画持久文档，不带辅助层、对比或预览', () => {
     const remove = vi.fn()
@@ -248,7 +356,10 @@ describe('纯文档 PNG 导出', () => {
     expect(stage.props).toMatchObject({ width: 100, height: 80 })
     expect(stage.props.scaleX ?? 1).toBe(1)
     const content = stage.props.children
-    const tree = typeof content.type === 'function' ? content.type(content.props) : content
+    // DocumentLayer 是 memo(...) 包出来的：type 是 { $$typeof, type } 而不是函数，
+    // 直接 content.type(content.props) 会静默拿到元素本身、断言全部落空。两种都拆。
+    const inner = typeof content.type === 'function' ? content.type : content.type?.type
+    const tree = typeof inner === 'function' ? inner(content.props) : content
     expect(nodes(tree, 'Transformer')).toHaveLength(0)
     expect(nodes(tree, 'Circle')).toHaveLength(0)
     const layers = nodes(tree, 'Layer')[0].props.children.flat(Infinity).filter((node: any) => node?.props?.layer)

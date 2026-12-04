@@ -126,12 +126,67 @@ export interface LayerRect {
 }
 
 /**
+ * 估算存量文字层（width/height 为 null）的紧凑文本框尺寸。
+ * 与后端 builtins._estimate_text_box 同口径：避免旧文档里的文字层
+ * 回退成整张画布宽高后垂直居中掉出画布底部。
+ */
+function estimateTextSize(
+  text: TextContent,
+  canvas: LayerCanvas,
+): { width: number; height: number } {
+  const fontSize = Math.max(8, text.font_size || 48)
+  const rawLines = (text.text || '').split(/\r?\n/)
+  const lines = rawLines.length > 0 ? rawLines : ['']
+  const maxBoxW = Math.max(120, Math.floor(canvas.width * 0.85))
+  const padX = Math.max(24, Math.floor(fontSize * 0.6))
+  const padY = Math.max(16, Math.floor(fontSize * 0.4))
+
+  const lineWidth = (line: string) => {
+    let total = 0
+    for (const ch of line) {
+      total += ch.charCodeAt(0) < 128 ? 0.62 * fontSize : 1.05 * fontSize
+    }
+    return total
+  }
+
+  let widest = fontSize * 4
+  for (const line of lines) {
+    widest = Math.max(widest, lineWidth(line))
+  }
+  const width = Math.min(maxBoxW, Math.max(Math.floor(fontSize * 2.5), Math.round(widest) + padX))
+  const usableW = Math.max(fontSize, width - padX)
+
+  let wrappedLines = 0
+  for (const line of lines) {
+    const w = Math.max(1, lineWidth(line))
+    wrappedLines += Math.max(1, Math.ceil(w / usableW))
+  }
+  const height = Math.min(
+    canvas.height,
+    Math.max(Math.floor(fontSize * 1.5), Math.round(wrappedLines * fontSize * 1.35) + padY),
+  )
+  return { width, height }
+}
+
+/**
  * 图层在画布上的最终矩形。
  *
- * 缺宽高时**回退到画布尺寸**而不是 0：素材尺寸未知的情况多半是还没探测出来，
- * 画成 0 会让人以为图丢了。
+ * 图像层缺宽高时回退到画布尺寸；文字层缺宽高时按文案与字号估算紧凑尺寸，
+ * 避免居中对齐把文字推到画布外部。
  */
 export function layerRect(layer: Layer, canvas: LayerCanvas): LayerRect {
+  if (layer.type === 'text' && layer.text && (layer.transform.width == null || layer.transform.height == null)) {
+    const estimated = estimateTextSize(layer.text, canvas)
+    const width = layer.transform.width ?? estimated.width
+    const height = layer.transform.height ?? estimated.height
+    return {
+      x: Math.min(Math.max(0, layer.transform.x), Math.max(0, canvas.width - width)),
+      y: Math.min(Math.max(0, layer.transform.y), Math.max(0, canvas.height - height)),
+      width,
+      height,
+      rotation: layer.transform.rotation,
+    }
+  }
   return {
     x: layer.transform.x,
     y: layer.transform.y,

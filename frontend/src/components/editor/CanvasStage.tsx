@@ -54,18 +54,22 @@ import type { ImageMap } from "./useLoadedImages";
 
 export type SelectionMode = "off" | "point" | "brush";
 
+/** 「适应窗口」最多放大到几倍：超过 2 之后全是插值，看不出新细节 */
+const FIT_SCALE_MAX = 2;
+
 interface NormalizedPoint {
   x: number;
   y: number;
 }
 
-/** 画布内变换提交的补丁：全部是文档字段（左上角坐标、尺寸、角度）。 */
+/** 画布内变换提交的补丁：全部是文档字段（左上角坐标、尺寸、角度、可选文字字号）。 */
 export interface TransformPatch {
   x?: number;
   y?: number;
   width?: number;
   height?: number;
   rotation?: number;
+  font_size?: number;
 }
 
 export interface CropBox {
@@ -96,14 +100,30 @@ const LayerNode = memo(function LayerNode({
   image,
   interactive,
   preview,
+  displayScale = 1,
   onSelect,
   onCommit,
+  commitDisabled = false,
 }: {
   layer: LayerModel;
   canvas: LayerCanvas;
   image: HTMLImageElement;
   interactive: boolean;
+  /**
+   * 文档写入进行中：松手不提交。
+   *
+   * 只挡提交是不够的 —— 拖到一半松手、请求被丢掉，图层会**停在拖后的位置**，
+   * 而文档里它还在原处：画布和文档从此不一致，下次撤销/刷新才对得上。
+   * 干脆不让拖，Konva 就不会留下一个没落库的位置。
+   */
+  commitDisabled?: boolean;
   preview?: Adjustments | null;
+  /**
+   * 这张图在屏幕上的像素密度（Stage 倍率 × DPR）。
+   * 调色预览按这个尺寸算，不按原图 —— 见 adjustedSource 的注释。
+   * 不传 = 1：导出走的是独立 Stage，永远按原图分辨率拍平。
+   */
+  displayScale?: number;
   onSelect?: (layerId: string) => void;
   onCommit?: (layerId: string, patch: TransformPatch) => void;
 }) {
@@ -113,9 +133,15 @@ const LayerNode = memo(function LayerNode({
   // 用对象做依赖会让所有图层在任意一次改动后全部重算
   const adjustments = preview ?? layer.adjustments;
   const source = useMemo(
-    () => adjustedSource(image, adjustments),
-    [image, adjustments],
+    () => adjustedSource(image, adjustments, displayScale),
+    [image, adjustments, displayScale],
   );
+  // source 相对原图的实际缩放：没调色时 adjustedSource 直接返回原图（=1），
+  // 调色时才按 displayScale 缩小。crop 必须跟这个真实比例走，不能跟入参。
+  const sourceScale =
+    source instanceof HTMLCanvasElement
+      ? source.width / Math.max(1, image.naturalWidth)
+      : 1;
 
   const crop = layer.crop;
   const halfWidth = rect.width / 2;
@@ -138,12 +164,21 @@ const LayerNode = memo(function LayerNode({
       scaleY={baseScaleY}
       opacity={layer.opacity}
       crop={
+        // crop 的单位是**素材原始像素**（见 layerDoc 的 LayerCrop 注释），而
+        // image 现在可能是按 displayScale 缩小过的预览图 —— 不换算的话
+        // Konva 会拿原始像素坐标去小图上取窗口，裁出来的就是错的一块。
+        // 导出走 displayScale=1，缩放系数是 1，值不变。
         crop
-          ? { x: crop.x, y: crop.y, width: crop.width, height: crop.height }
+          ? {
+              x: crop.x * sourceScale,
+              y: crop.y * sourceScale,
+              width: crop.width * sourceScale,
+              height: crop.height * sourceScale,
+            }
           : undefined
       }
       listening={interactive}
-      draggable={interactive}
+      draggable={interactive && !commitDisabled}
       onMouseEnter={(event) => {
         // 悬停在图层上 → 抓手，暗示「可以拖着走」
         if (!interactive) return
@@ -165,6 +200,7 @@ const LayerNode = memo(function LayerNode({
         const node = event.target as Konva.Image;
         const container = node.getStage()?.container();
         if (container) container.style.cursor = "grab";
+        if (commitDisabled) return;
         onCommit?.(layer.id, {
           x: Math.round(node.x() - halfWidth),
           y: Math.round(node.y() - halfHeight),
@@ -190,6 +226,7 @@ const LayerNode = memo(function LayerNode({
         node.scaleX(baseScaleX);
         node.scaleY(baseScaleY);
 
+        if (commitDisabled) return;
         onCommit?.(layer.id, {
           x: Math.round(node.x() - nextWidth / 2),
           y: Math.round(node.y() - nextHeight / 2),
@@ -272,34 +309,146 @@ function MaskOverlay({ url }: { url: string }) {
 const CANVAS_FONT_STACK =
   '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif';
 
-function TextNode({
+const TextNode = memo(function TextNode({
   layer,
   canvas,
+  interactive,
+  commitDisabled = false,
+  onSelect,
+  onCommit,
+  getActiveAnchor,
 }: {
   layer: LayerModel;
   canvas: LayerCanvas;
+  interactive: boolean;
+  commitDisabled?: boolean;
+  onSelect?: (layerId: string) => void;
+  onCommit?: (layerId: string, patch: TransformPatch) => void;
+  getActiveAnchor?: () => string | null;
 }) {
   const rect = layerRect(layer, canvas);
   const text = layer.text;
   if (!text) return null;
+
+  const width = Math.max(32, rect.width);
+  const height = Math.max(20, rect.height);
+  const halfWidth = width / 2;
+  const halfHeight = height / 2;
+  const fontSize = Math.max(8, text.font_size);
+
   return (
     <KonvaText
-      x={rect.x}
-      y={rect.y}
-      width={Math.max(8, rect.width)}
-      height={Math.max(12, rect.height)}
+      id={`layer-${layer.id}`}
+      x={rect.x + halfWidth}
+      y={rect.y + halfHeight}
+      offsetX={halfWidth}
+      offsetY={halfHeight}
+      width={width}
+      height={height}
       text={text.text}
-      fontSize={Math.max(8, text.font_size)}
+      fontSize={fontSize}
+      lineHeight={1.35}
       fill={text.fill}
       align="center"
       verticalAlign="middle"
+      wrap="char"
       fontFamily={CANVAS_FONT_STACK}
       opacity={layer.opacity}
       rotation={rect.rotation}
-      listening={false}
+      listening={interactive}
+      draggable={interactive && !commitDisabled}
+      onMouseEnter={(event) => {
+        if (!interactive) return;
+        const container = event.target.getStage()?.container();
+        if (container) container.style.cursor = "grab";
+      }}
+      onMouseLeave={(event) => {
+        const container = event.target.getStage()?.container();
+        if (container) container.style.cursor = "default";
+      }}
+      onDragStart={(event) => {
+        const container = event.target.getStage()?.container();
+        if (container) container.style.cursor = "grabbing";
+        onSelect?.(layer.id);
+      }}
+      onMouseDown={() => onSelect?.(layer.id)}
+      onTap={() => onSelect?.(layer.id)}
+      onDragEnd={(event) => {
+        const node = event.target as Konva.Text;
+        const container = node.getStage()?.container();
+        if (container) container.style.cursor = "grab";
+        if (commitDisabled) return;
+        onCommit?.(layer.id, {
+          x: Math.round(node.x() - halfWidth),
+          y: Math.round(node.y() - halfHeight),
+        });
+      }}
+      onTransform={(event) => {
+        // 拖左右边手柄时实时折算宽度并复位 scaleX，避免文字在拖动中被横向压扁/拉长
+        const anchor = getActiveAnchor?.();
+        if (anchor !== "middle-left" && anchor !== "middle-right") return;
+        const node = event.target as Konva.Text;
+        const nextWidth = Math.max(40, Math.round(node.width() * Math.abs(node.scaleX())));
+        node.width(nextWidth);
+        node.offsetX(nextWidth / 2);
+        node.scaleX(1);
+        node.scaleY(1);
+      }}
+      onTransformEnd={(event) => {
+        const node = event.target as Konva.Text;
+        const anchor = getActiveAnchor?.();
+        const absScaleX = Math.abs(node.scaleX());
+        const absScaleY = Math.abs(node.scaleY());
+        const isSideAnchor = anchor === "middle-left" || anchor === "middle-right";
+        const isCornerAnchor =
+          anchor === "top-left" ||
+          anchor === "top-right" ||
+          anchor === "bottom-left" ||
+          anchor === "bottom-right";
+
+        let nextWidth = Math.max(40, Math.round(node.width() * absScaleX));
+        let nextHeight = Math.max(24, Math.round(node.height() * absScaleY));
+        let nextFontSize: number | undefined;
+
+        if (isCornerAnchor) {
+          const ratio = (absScaleX + absScaleY) / 2;
+          nextWidth = Math.max(40, Math.round(width * ratio));
+          nextHeight = Math.max(24, Math.round(height * ratio));
+          nextFontSize = Math.min(512, Math.max(8, Math.round(fontSize * ratio)));
+          node.fontSize(nextFontSize);
+        } else if (isSideAnchor) {
+          // 仅改宽度自动换行：按新宽度重新测算所需高度，确保换行后的文字不被裁掉
+          node.width(nextWidth);
+          node.scaleX(1);
+          node.scaleY(1);
+          const lineCount = Math.max(1, node.textArr?.length ?? 1);
+          const minNeededH = Math.round(lineCount * fontSize * 1.35 + Math.max(16, fontSize * 0.4));
+          nextHeight = Math.max(24, Math.max(minNeededH, Math.round(height)));
+        }
+
+        node.width(nextWidth);
+        node.height(nextHeight);
+        node.offsetX(nextWidth / 2);
+        node.offsetY(nextHeight / 2);
+        node.scaleX(1);
+        node.scaleY(1);
+
+        if (commitDisabled) return;
+        const patch: TransformPatch = {
+          x: Math.round(node.x() - nextWidth / 2),
+          y: Math.round(node.y() - nextHeight / 2),
+          width: nextWidth,
+          height: nextHeight,
+          rotation: normalizeAngle(node.rotation()),
+        };
+        if (nextFontSize !== undefined && nextFontSize !== fontSize) {
+          patch.font_size = nextFontSize;
+        }
+        onCommit?.(layer.id, patch);
+      }}
     />
   );
-}
+});
 
 /**
  * 画布内裁剪框。
@@ -466,9 +615,9 @@ function CropOverlay({
 }
 
 /** 编辑视图与导出共用同一份文档渲染；辅助节点不属于这里。 */
-function DocumentLayer({
+const DocumentLayer = memo(function DocumentLayer({
   doc, images, interactive = false, hiddenLayerIds, failedAssetIds,
-  previewAdjustments, onSelectLayer, onTransform,
+  previewAdjustments, displayScale, onSelectLayer, onTransform, commitDisabled, getActiveAnchor,
 }: {
   doc: LayerDocument;
   images: ImageMap;
@@ -476,8 +625,13 @@ function DocumentLayer({
   hiddenLayerIds?: string[] | null;
   failedAssetIds?: string[] | null;
   previewAdjustments?: { layerId: string; adjustments: Adjustments } | null;
+  /** 编辑视图传入 Stage 倍率 × DPR；导出不传（=1，按原图） */
+  displayScale?: number;
   onSelectLayer?: (id: string | null) => void;
   onTransform?: (id: string, patch: TransformPatch) => void;
+  /** 写入进行中：图层仍可选中，但拖动/缩放/旋转不提交（理由见 LayerNode） */
+  commitDisabled?: boolean;
+  getActiveAnchor?: () => string | null;
 }) {
   return (
     <KonvaLayer listening={interactive}>
@@ -486,7 +640,20 @@ function DocumentLayer({
           fill={doc.canvas.background} listening={false} />
       )}
       {doc.layers.filter((layer) => layer.visible && !hiddenLayerIds?.includes(layer.id)).map((layer) => {
-        if (layer.type === "text") return <TextNode key={layer.id} layer={layer} canvas={doc.canvas} />;
+        if (layer.type === "text") {
+          return (
+            <TextNode
+              key={layer.id}
+              layer={layer}
+              canvas={doc.canvas}
+              interactive={interactive}
+              commitDisabled={commitDisabled}
+              onSelect={onSelectLayer}
+              onCommit={onTransform}
+              getActiveAnchor={getActiveAnchor}
+            />
+          );
+        }
         const assetId = layerSourceAssetId(layer);
         const image = assetId ? images[assetId] : undefined;
         if (!image) return assetId && failedAssetIds?.includes(assetId)
@@ -494,11 +661,13 @@ function DocumentLayer({
         return <LayerNode key={layer.id} layer={layer} canvas={doc.canvas} image={image}
           interactive={interactive}
           preview={previewAdjustments?.layerId === layer.id ? previewAdjustments.adjustments : null}
+          displayScale={displayScale}
+          commitDisabled={commitDisabled}
           onSelect={onSelectLayer} onCommit={onTransform} />;
       })}
     </KonvaLayer>
   );
-}
+});
 
 /** 独立 Stage 只渲染持久文档：不截取对比、预览、选区、手柄或手势中的节点。 */
 export function exportDocumentPng(doc: LayerDocument, images: ImageMap): string {
@@ -554,6 +723,8 @@ export default function CanvasStage({
   onCropBoxChange,
   onPointClick,
   onStrokeEnd,
+  onZoomStep,
+  commitDisabled = false,
 }: {
   doc: LayerDocument;
   images: ImageMap;
@@ -581,6 +752,8 @@ export default function CanvasStage({
   onSelectLayer?: (layerId: string | null) => void;
   /** 画布内拖动/缩放/旋转松手后提交（由父级走工具写文档） */
   onTransform?: (layerId: string, patch: TransformPatch) => void;
+  /** 文档写入进行中：画布手势不提交（工具调用 / 撤销 / 重做任一在飞） */
+  commitDisabled?: boolean;
   /** 裁剪模式：框外压暗、出现裁剪框；此时禁用图层选中与选区手势 */
   cropMode?: boolean;
   cropBox?: CropBox | null;
@@ -591,6 +764,11 @@ export default function CanvasStage({
   onPointClick?: (point: NormalizedPoint) => void;
   /** 笔刷模式下一笔结束的回调（归一化坐标序列） */
   onStrokeEnd?: (points: NormalizedPoint[]) => void;
+  /**
+   * Ctrl/⌘ + 滚轮缩放一步（放大 = 1，缩小 = -1）。
+   * 由父级提供：倍率状态在父级手里（顶栏的 +/- 与「适应窗口」共用同一份）。
+   */
+  onZoomStep?: (direction: 1 | -1) => void;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const innerStageRef = useRef<Konva.Stage | null>(null);
@@ -623,9 +801,30 @@ export default function CanvasStage({
     // 贴到 0 余量时 canvas 宽度会算出 871.23 这种小数，浏览器一取整就出滚动条。
     const usableWidth = Math.max(0, boxSize.width - 32);
     const usableHeight = Math.max(0, boxSize.height - 32);
-    return Math.min(usableWidth / canvasWidth, usableHeight / canvasHeight, 1); // 小图不放大到糊
+    // 上限 2 而不是 1：写死 1 时 2560×1440 的舞台有 1896px 宽，1024×1024 的画布
+    // 仍按 100% 渲染，左右各留约 436px 纯黑 —— 与 AGENTS.md「大屏额外宽度优先
+    // 分配给画布」正好相反。放到 2 倍够用且不糊：再大就是纯插值放大，看不出细节。
+    return Math.min(
+      usableWidth / canvasWidth,
+      usableHeight / canvasHeight,
+      FIT_SCALE_MAX,
+    );
   }, [boxSize, canvasWidth, canvasHeight]);
   const scale = zoom ?? fitScale;
+
+  /**
+   * 调色预览按「屏幕上的实际像素数」算，不按原图。
+   *
+   * 乘上 DPR 是必须的：Retina 上 100% 的画布在屏幕上其实是 2 倍像素，
+   * 只按 CSS 倍率算会得到半分辨率的预览 —— 调色结果被放大回屏幕时发糊，
+   * 而导出是清晰的，用户会以为「画布上看到的和导出的不一样」。
+   */
+  const deviceScale = useMemo(
+    () =>
+      typeof window === "undefined" ? 1 : (window.devicePixelRatio || 1),
+    [],
+  );
+  const displayScale = scale > 0 ? scale * deviceScale : 1;
 
   useEffect(() => {
     if (scale > 0) onScaleChange?.(scale);
@@ -643,32 +842,184 @@ export default function CanvasStage({
 
   // 选区模式切换时丢弃没画完的笔迹，避免上一次模式的残影
   useEffect(() => {
-    if (selectionMode !== "brush") setStroke(null);
+    if (selectionMode !== "brush") {
+      strokeRef.current = [];
+      if (strokeFrame.current !== null) {
+        cancelAnimationFrame(strokeFrame.current);
+        strokeFrame.current = null;
+      }
+      setStroke(null);
+    }
   }, [selectionMode]);
 
+  // 卸载时取消未执行的帧
+  useEffect(
+    () => () => {
+      if (strokeFrame.current !== null) cancelAnimationFrame(strokeFrame.current);
+    },
+    [],
+  );
+
   /**
-   * 变换框跟着选中层走。
+   * 空格 + 拖动平移画布。
+   *
+   * 放大后滚动条被 scrollbar-none 藏起来了（见下方容器注释），没有别的办法
+   * 看到画面外侧 —— 空格拖拽是看图软件的标准手势。
+   *
+   * 焦点在可交互控件上时一律不接管：空格在按钮上是「点击」、在输入框里是
+   * 一个字符、在滑杆/分隔条上由组件自己解释。抢走它等于让键盘用户没法操作
+   * 刚点过的控件。
+   */
+  const [panning, setPanning] = useState(false);
+  /** 原生监听里读不到最新的 state，用 ref 镜像一份 */
+  const panningRef = useRef(false);
+  /** 平移起点：按下时的指针位置 + 容器当时的滚动位置。键盘与指针两个 effect 共用 */
+  const panOrigin = useRef<{
+    x: number;
+    y: number;
+    left: number;
+    top: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const INTERACTIVE =
+      'input, textarea, select, button, a[href], [contenteditable="true"], [role="slider"], [role="separator"], [role="button"]';
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "Space" || event.repeat) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest(INTERACTIVE)) return;
+      event.preventDefault();
+      panningRef.current = true;
+      setPanning(true);
+    };
+    const stop = () => {
+      panningRef.current = false;
+      setPanning(false);
+      panOrigin.current = null;
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === "Space") stop();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    // 切走窗口时收不到 keyup，不复位的话回来光标一直是抓手
+    window.addEventListener("blur", stop);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", stop);
+    };
+  }, []);
+
+  /**
+   * 平移手势本身。
+   *
+   * 必须用**捕获阶段**的原生监听，不能用容器的 React onPointerDown：
+   * Konva 把 pointerdown / pointermove 绑在它自己的 content div 上
+   * （konva/lib/Stage.js `_bindContentEvents`），那是本容器的后代 —— 事件先
+   * 到 Konva，Transformer 已经把图层拖起来了，冒泡回容器时再 preventDefault
+   * 已经太晚。捕获阶段在祖先上先跑，stopPropagation 能让 Konva 根本收不到。
+   */
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const onDown = (event: PointerEvent) => {
+      if (!panningRef.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      panOrigin.current = {
+        x: event.clientX,
+        y: event.clientY,
+        left: el.scrollLeft,
+        top: el.scrollTop,
+      };
+      el.setPointerCapture(event.pointerId);
+    };
+    const onMove = (event: PointerEvent) => {
+      const origin = panOrigin.current;
+      if (!origin) return;
+      event.stopPropagation();
+      el.scrollLeft = origin.left - (event.clientX - origin.x);
+      el.scrollTop = origin.top - (event.clientY - origin.y);
+    };
+    const onUp = (event: PointerEvent) => {
+      if (!panOrigin.current) return;
+      panOrigin.current = null;
+      if (el.hasPointerCapture(event.pointerId)) {
+        el.releasePointerCapture(event.pointerId);
+      }
+    };
+    el.addEventListener("pointerdown", onDown, { capture: true });
+    el.addEventListener("pointermove", onMove, { capture: true });
+    el.addEventListener("pointerup", onUp, { capture: true });
+    el.addEventListener("pointercancel", onUp, { capture: true });
+    return () => {
+      el.removeEventListener("pointerdown", onDown, { capture: true });
+      el.removeEventListener("pointermove", onMove, { capture: true });
+      el.removeEventListener("pointerup", onUp, { capture: true });
+      el.removeEventListener("pointercancel", onUp, { capture: true });
+    };
+  }, []);
+
+  /**
+   * Ctrl/⌘ + 滚轮缩放。
+   *
+   * 必须挂在非 passive 的 wheel 监听上：浏览器对 Ctrl+滚轮 的默认行为是缩放
+   * 整个页面（⌘+滚轮同理），React 的 onWheel 是 passive 的，preventDefault
+   * 会被忽略 —— 结果是画布和整页一起放大。
+   */
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el || !onZoomStep) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      // 触控板捏合的 deltaY 很小且连续；鼠标滚轮一格 ±100 左右
+      if (event.deltaY === 0) return;
+      onZoomStep(event.deltaY < 0 ? 1 : -1);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [onZoomStep]);
+
+
+  const selectedLayer = useMemo(
+    () =>
+      selectedLayerId
+        ? (doc.layers.find((item) => item.id === selectedLayerId) ?? null)
+        : null,
+    [doc.layers, selectedLayerId],
+  );
+  const selectedIsText = selectedLayer?.type === "text";
+
+  const getActiveAnchor = useMemo(
+    () => () => transformerRef.current?.getActiveAnchor() ?? null,
+    [],
+  );
+
+  /**
+   * 变换框跟着选中层走（图像层与文字层均支持画布内直接操作）。
    *
    * 依赖里带 doc.layers / scale：图层重建（新文档）与缩放切换后，
    * Konva 节点是新实例，必须重新 attach，否则框会挂在已销毁的节点上。
-   * 只给图像层装框：文字层的位置来自 OCR，拖动它会「改一次就再也对不上原文」。
    */
   useEffect(() => {
     const tr = transformerRef.current;
     const current = stage.current;
     if (!tr || !current) return;
-    const layer = selectedLayerId
-      ? doc.layers.find((item) => item.id === selectedLayerId)
-      : null;
     const node =
-      layer && layer.type === "image" && layer.visible && !cropMode && selectionMode === "off"
+      selectedLayer &&
+      (selectedLayer.type === "image" || selectedLayer.type === "text") &&
+      selectedLayer.visible &&
+      !cropMode &&
+      selectionMode === "off"
         ? current.findOne(
-            (candidate: Konva.Node) => candidate.id() === `layer-${layer.id}`,
+            (candidate: Konva.Node) => candidate.id() === `layer-${selectedLayer.id}`,
           )
         : null;
     tr.nodes(node ? [node] : []);
     tr.getLayer()?.batchDraw();
-  }, [selectedLayerId, doc.layers, images, hiddenLayerIds, scale, stage, cropMode, selectionMode]);
+  }, [selectedLayer, doc.layers, images, hiddenLayerIds, scale, stage, cropMode, selectionMode]);
 
   function pointerNormalized(): NormalizedPoint | null {
     const pos = stage.current?.getPointerPosition();
@@ -692,23 +1043,73 @@ export default function CanvasStage({
     if (cropMode || selectionMode !== "brush" || selectionBusy || !onStrokeEnd)
       return;
     drawingRef.current = true;
+    // 起点必须进 ref：提交的是 strokeRef.current，起点只 setStroke 的话
+    // 会从提交的那一笔里丢掉（预览画了、实际选区少一块）。
+    strokeRef.current = [];
     const point = pointerNormalized();
-    if (point) setStroke([point]);
+    if (point) {
+      strokeRef.current.push(point);
+      setStroke([point]);
+    }
+  }
+
+  /**
+   * 笔迹点累积在 ref 里，rAF 时才 setState。
+   *
+   * 原来每个 mousemove 都 `setStroke(prev => [...prev, point])`：一次 300 点的
+   * 涂抹就是 300 次「拷一份越来越长的数组」，总量 O(n²)；而且每次都触发
+   * React 重渲染 + Konva 重画整条折线。放进 ref 后拷贝归零，每帧最多渲染一次。
+   */
+  const strokeRef = useRef<NormalizedPoint[]>([]);
+  const strokeFrame = useRef<number | null>(null);
+
+  function flushStroke() {
+    strokeFrame.current = null;
+    // 必须换引用：Konva 的 Line 要看到 points 变了才会重画
+    setStroke(strokeRef.current.length > 0 ? [...strokeRef.current] : null);
   }
 
   function handleMouseMove() {
     if (!drawingRef.current) return;
     const point = pointerNormalized();
-    if (point) setStroke((prev) => (prev ? [...prev, point] : [point]));
+    if (!point) return;
+    strokeRef.current.push(point);
+    if (strokeFrame.current === null) {
+      strokeFrame.current = requestAnimationFrame(flushStroke);
+    }
+  }
+
+  /** 结束一笔：还在等的那一帧要撤掉，否则它会把已经清空的笔迹再画回来 */
+  function endStroke(): NormalizedPoint[] {
+    drawingRef.current = false;
+    if (strokeFrame.current !== null) {
+      cancelAnimationFrame(strokeFrame.current);
+      strokeFrame.current = null;
+    }
+    const points = strokeRef.current;
+    strokeRef.current = [];
+    setStroke(null);
+    return points;
   }
 
   function handleMouseUp() {
     if (!drawingRef.current) return;
-    drawingRef.current = false;
-    if (stroke && stroke.length > 0 && onStrokeEnd) {
-      onStrokeEnd(stroke);
+    const points = endStroke();
+    if (points.length > 0 && onStrokeEnd) {
+      onStrokeEnd(points);
     }
-    setStroke(null);
+  }
+
+  /**
+   * 指针滑出画布 ≠ 松手。
+   *
+   * 以前这里复用了 handleMouseUp，于是「手抖出界」也等于「提交选区」：
+   * 半截笔迹被写到服务端，用户得再花一次撤销去擦掉。
+   * 滑出画布一律**丢弃**当前笔迹；松开鼠标时指针还在画布内才会提交。
+   */
+  function handleMouseLeave() {
+    if (!drawingRef.current) return;
+    endStroke();
   }
 
   const brushWidthPx = Math.max(
@@ -726,15 +1127,22 @@ export default function CanvasStage({
     // （纵向滚动条挤压宽度 → 横向也冒出来）对用户来说就是「莫名多了条滚动条」。
     <div
       ref={boxRef}
+      // 放大后允许滚动看细节；滚动条 UI 隐藏（见下方注释），改用空格拖拽平移。
+      // 手动放大时给容器 tabIndex：滚动条藏了，键盘用户需要一个能聚焦的地方
+      // 才能用方向键滚动 —— 鼠标滚轮和空格拖拽他们都够不着。适应模式装得下，
+      // 不可滚动，就不加这个多余的 Tab 停靠点。
+      tabIndex={zoom === null ? undefined : 0}
+      role={zoom === null ? undefined : "group"}
+      aria-label={zoom === null ? undefined : "画布（方向键滚动，空格加拖动平移）"}
       className={`relative h-full w-full scrollbar-none ${
         zoom === null ? "overflow-hidden" : "overflow-auto"
-      }`}
+      } ${panning ? "cursor-grab" : ""}`}
     >
       <div className="flex h-max min-h-full w-max min-w-full items-center justify-center p-2">
       {scale === 0 ? (
         <div className="bg-soft rounded-card h-64 w-64 animate-pulse" />
       ) : (
-        <div className="rounded-md shadow-2xl ring-1 ring-white/10 overflow-hidden shrink-0">
+        <div className="rounded-md shadow-2xl ring-1 ring-paper/10 overflow-hidden shrink-0">
           <Stage
             ref={stage}
             width={canvasWidth * scale}
@@ -746,13 +1154,15 @@ export default function CanvasStage({
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
             onMouseUp={handleMouseUp}
-            onMouseLeave={handleMouseUp}
+            onMouseLeave={handleMouseLeave}
             onTouchMove={handleMouseMove}
             onTouchEnd={handleMouseUp}
           >
             <DocumentLayer doc={doc} images={images} interactive={directManipulation}
               hiddenLayerIds={hiddenLayerIds} failedAssetIds={failedAssetIds}
-              previewAdjustments={previewAdjustments} onSelectLayer={onSelectLayer} onTransform={onTransform} />
+              previewAdjustments={previewAdjustments} displayScale={displayScale}
+              onSelectLayer={onSelectLayer} onTransform={onTransform}
+              commitDisabled={commitDisabled} getActiveAnchor={getActiveAnchor} />
             <KonvaLayer listening={directManipulation}>
               {/* 选区 overlay 与提示点：渲染属于画布，状态不属于文档 */}
               <MaskOverlay url={maskUrl ?? ""} />
@@ -775,22 +1185,33 @@ export default function CanvasStage({
                 </Group>
               ))}
 
-              {/* 变换框：只有选中图像层且不在裁剪/选区模式时出现 */}
+              {/* 变换框：图像层与文字层均支持画布内直接操控；文字层四角等比缩字号、左右边调宽换行 */}
               <Transformer
                 ref={transformerRef}
-                rotateEnabled={directManipulation}
+                rotateEnabled={directManipulation && !commitDisabled}
                 flipEnabled={false}
-                keepRatio={false}
-                enabledAnchors={[
-                  "top-left",
-                  "top-center",
-                  "top-right",
-                  "middle-left",
-                  "middle-right",
-                  "bottom-left",
-                  "bottom-center",
-                  "bottom-right",
-                ]}
+                keepRatio={selectedIsText}
+                enabledAnchors={
+                  selectedIsText
+                    ? [
+                        "top-left",
+                        "top-right",
+                        "middle-left",
+                        "middle-right",
+                        "bottom-left",
+                        "bottom-right",
+                      ]
+                    : [
+                        "top-left",
+                        "top-center",
+                        "top-right",
+                        "middle-left",
+                        "middle-right",
+                        "bottom-left",
+                        "bottom-center",
+                        "bottom-right",
+                      ]
+                }
                 anchorSize={8}
                 anchorCornerRadius={2}
                 anchorStroke="#2563eb"
@@ -800,6 +1221,10 @@ export default function CanvasStage({
                 rotateAnchorOffset={26}
                 rotateAnchorCursor="grab"
                 boundBoxFunc={(oldBox, nextBox) => {
+                  if (selectedIsText) {
+                    if (nextBox.width < 32 || nextBox.height < 20) return oldBox;
+                    return nextBox;
+                  }
                   if (nextBox.width < 16 || nextBox.height < 16) return oldBox
                   // 以中心缩放：Transformer 默认把对角锚点钉死（拖右下角时左上角不动），
                   // 这里把新框平移到与旧框同心 —— 拖任何一个角，图都围绕自身中心缩。

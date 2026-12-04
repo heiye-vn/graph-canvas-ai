@@ -27,19 +27,19 @@ export default function CandidateStrip({
 
   return (
     <div className="bg-stage border-t border-stage-border px-4 py-2.5 flex items-center gap-3 shrink-0 select-none">
-      <div className="flex items-center gap-1.5 text-zinc-400 shrink-0 text-xs font-medium">
-        <PictureOutlined className="text-blue-400" />
+      <div className="flex items-center gap-1.5 text-stage-muted shrink-0 text-xs font-medium">
+        <PictureOutlined className="text-brand-400" />
         <span className="tracking-wide">版本流水</span>
-        <span className="text-[10px] bg-zinc-800 text-zinc-400 px-1.5 py-0.5 rounded-full font-mono">
+        <span className="text-xs bg-stage-800 text-stage-muted px-1.5 py-0.5 rounded-full font-mono">
           {candidates.length || 1}
         </span>
       </div>
 
-      <div className="h-4 w-px bg-zinc-800 shrink-0" />
+      <div className="h-4 w-px bg-stage-800 shrink-0" />
 
       <div className="flex items-center gap-2.5 overflow-x-auto py-0.5 min-w-0 scrollbar-none">
         {candidates.length === 0 ? (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-500 text-xs">
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded bg-stage-900 border border-stage-800 text-stage-muted text-xs">
             <span>当前画布暂无图像层</span>
           </div>
         ) : (
@@ -54,8 +54,8 @@ export default function CandidateStrip({
                 key={layer.id}
                 title={
                   <div className="text-xs">
-                    <p className="font-medium text-white">{layer.name}</p>
-                    <p className="text-zinc-400">{isBase ? '初始底图' : '编辑版本'} · 点击切换</p>
+                    <p className="font-medium text-paper">{layer.name}</p>
+                    <p className="text-stage-muted">{isBase ? '初始底图' : '编辑版本'} · 点击切换</p>
                   </div>
                 }
               >
@@ -65,13 +65,13 @@ export default function CandidateStrip({
                   onClick={() => onSwitch(layer.id)}
                   className={`group relative flex flex-col items-center justify-between rounded-md overflow-hidden transition-all duration-150 cursor-pointer ${
                     active
-                      ? 'ring-2 ring-blue-500 shadow-md shadow-blue-500/20 bg-zinc-800'
-                      : 'border border-zinc-800 hover:border-zinc-600 bg-zinc-900 opacity-70 hover:opacity-100'
+                      ? 'ring-2 ring-brand-500 shadow-md shadow-brand-500/20 bg-stage-800'
+                      : 'border border-stage-800 hover:border-stage-600 bg-stage-900 opacity-70 hover:opacity-100'
                   }`}
                   aria-label={active ? `当前图：${layer.name}` : `切换到 ${layer.name}`}
                   style={{ width: '64px', height: '64px' }}
                 >
-                  <div className="relative w-full h-full flex items-center justify-center bg-black/40 overflow-hidden">
+                  <div className="relative w-full h-full flex items-center justify-center bg-scrim/40 overflow-hidden">
                     {url ? (
                       <img
                         src={url}
@@ -79,18 +79,18 @@ export default function CandidateStrip({
                         className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                       />
                     ) : (
-                      <span className="block h-full w-full bg-zinc-800" />
+                      <span className="block h-full w-full bg-stage-800" />
                     )}
 
                     {!layer.visible && (
-                      <div className="absolute inset-0 bg-black/50 backdrop-blur-[1px] flex items-center justify-center">
-                        <EyeInvisibleOutlined className="text-zinc-400 text-xs" />
+                      <div className="absolute inset-0 bg-scrim/50 backdrop-blur-[1px] flex items-center justify-center">
+                        <EyeInvisibleOutlined className="text-stage-muted text-xs" />
                       </div>
                     )}
 
                     {/* 底部小标签药丸 */}
-                    <div className="absolute bottom-0 inset-x-0 bg-black/75 backdrop-blur-sm px-1 py-0.5 text-center">
-                      <p className="text-[10px] text-zinc-300 font-mono truncate leading-none">
+                    <div className="absolute bottom-0 inset-x-0 bg-scrim/75 backdrop-blur-sm px-1 py-0.5 text-center">
+                      <p className="text-xs text-stage-300 font-mono truncate leading-none">
                         {isBase ? '底图' : layer.name.slice(0, 4)}
                       </p>
                     </div>

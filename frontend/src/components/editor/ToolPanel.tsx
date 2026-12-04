@@ -5,11 +5,11 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Input, InputNumber, Select, Switch, Tooltip } from 'antd'
+import { useQuery } from '@tanstack/react-query'
+import { Button, ColorPicker, Input, InputNumber, Select, Switch, Tooltip } from 'antd'
 import { CloseOutlined, LockOutlined, ThunderboltOutlined, ToolOutlined } from '@ant-design/icons'
 
-import { invokeTool, listTools } from '@/api/tools'
+import { listTools } from '@/api/tools'
 import type { ToolParamMeta } from '@/api/tools'
 import type { Layer } from '@/domain/layerDoc'
 
@@ -52,19 +52,29 @@ const HIDDEN_IN_ADVANCED = new Set([
 ])
 
 export default function ToolPanel({
-  sessionId,
   selected,
   selectedLayer = null,
   onSelect,
-  onQueuedRun,
+  onInvoke,
+  busy = false,
+  result = null,
+  error = null,
 }: {
-  sessionId: string
   selected?: string | null
   selectedLayer?: Layer | null
   onSelect?: (name: string) => void
-  onQueuedRun?: (runId: string, tool: string) => void
+  /**
+   * 执行当前工具。**必须由父级提供**，不能用面板自己的一套 mutation：
+   * 自己那套不会让父级的 runTool.isPending 变 true，顶栏和画布都以为「空闲」，
+   * 于是这里执行的同时还能拖图层、按撤销 —— 两笔写谁先落库全看网络。
+   */
+  onInvoke?: (name: string, params: Record<string, unknown>) => void
+  /** 文档写入进行中（工具调用 / 撤销 / 重做任一在飞） */
+  busy?: boolean
+  /** 本面板上一次执行的结果说明 / 错误。父级按「来自这个面板」过滤后传进来 */
+  result?: string | null
+  error?: string | null
 }) {
-  const queryClient = useQueryClient()
   const { data, isLoading } = useQuery({ queryKey: ['tools'], queryFn: listTools })
 
   const [localName, setLocalName] = useState<string | null>(null)
@@ -93,27 +103,21 @@ export default function ToolPanel({
 
   const targetsLayer = tool?.params.some((param) => param.name === 'layer') ?? false
   const invalidTarget = targetsLayer && (!selectedLayer || (tool?.name === 'set_layer_text' && selectedLayer.type !== 'text'))
-  const invoke = useMutation({
-    mutationFn: () => invokeTool(tool!.name, sessionId, {
+  function run() {
+    if (!tool || invalidTarget || busy) return
+    onInvoke?.(tool.name, {
       ...values,
       ...(targetsLayer ? { layer: selectedLayer!.id } : {}),
-    }),
-    onSuccess: (result) => {
-      queryClient.setQueryData(['session', sessionId], result.session)
-      void queryClient.invalidateQueries({ queryKey: ['history', sessionId] })
-      if (result.run_id) onQueuedRun?.(result.run_id, result.tool)
-    },
-  })
+    })
+  }
 
   /**
-   * 换工具 = 换表单：上一个工具填过的参数、执行结果、错误提示一律不能带过来。
+   * 换工具 = 换表单：上一个工具填过的参数不能带过来。
    *
-   * 这个面板是常驻组件（只有 selected 变化，不会重挂载），而 useMutation 的
-   * data / error 挂在实例上 —— 不主动 reset 的话，「找不到图层」这类红字会一直
-   * 挂在新工具的表单底下，看起来像新工具也报错了。
+   * 这个面板是常驻组件（只有 selected 变化，不会重挂载），草稿留在 state 里 ——
+   * 不清掉的话，上一个工具填了一半的值会直接套在新工具上。
    */
   useEffect(() => {
-    invoke.reset()
     setValues(tool?.name === 'set_layer_text' && selectedLayer?.type === 'text'
       ? { text: selectedLayer.text?.text ?? '' }
       : {})
@@ -126,8 +130,8 @@ export default function ToolPanel({
 
   if (!tool) {
     return (
-      <div className="rounded-md border border-slate-200/80 bg-slate-50/50 p-2 text-xs text-slate-500 flex items-center justify-between">
-        <span className="flex items-center gap-1.5 text-slate-500">
+      <div className="rounded-md border border-line/80 bg-canvas/50 p-2 text-xs text-ink-500 flex items-center justify-between">
+        <span className="flex items-center gap-1.5 text-ink-500">
           <ToolOutlined />
           <span>高级工具</span>
         </span>
@@ -151,11 +155,11 @@ export default function ToolPanel({
   }
 
   return (
-    <div className="rounded-lg border border-blue-200 bg-blue-50/20 p-2.5 text-xs shadow-2xs space-y-2.5">
-      <div className="flex items-center justify-between border-b border-blue-100 pb-1.5">
+    <div className="rounded-lg border border-brand-200 bg-brand-soft/20 p-2.5 text-xs shadow-2xs space-y-2.5">
+      <div className="flex items-center justify-between border-b border-brand-100 pb-1.5">
         <div className="flex items-center gap-1.5">
-          <span className="font-semibold text-slate-800">{tool.label}</span>
-          <span className="text-[10px] text-slate-400 font-mono">({tool.name})</span>
+          <span className="font-semibold text-ink-800">{tool.label}</span>
+          <span className="text-xs text-muted font-mono">({tool.name})</span>
         </div>
         <button
           type="button"
@@ -163,20 +167,20 @@ export default function ToolPanel({
             setLocalName(null)
             onSelect?.('')
           }}
-          className="text-slate-400 hover:text-slate-600 cursor-pointer"
+          className="text-muted hover:text-ink-600 cursor-pointer"
         >
           <CloseOutlined className="text-[10px]" />
         </button>
       </div>
 
       {targetsLayer && (
-        <p className="m-0 text-[11px] text-slate-500">
+        <p className="m-0 text-xs text-ink-500">
           {invalidTarget ? (tool.name === 'set_layer_text' ? '请先选择文字图层' : '请先选择目标图层') : `目标图层：${selectedLayer!.name}`}
         </p>
       )}
 
       {visibleParams.length === 0 ? (
-        <p className="text-slate-400 m-0 text-[11px] leading-relaxed">
+        <p className="text-muted m-0 text-xs leading-relaxed">
           该工具无需输入参数
           {tool.name.startsWith('erase_') || tool.name === 'replace_region'
             ? '，执行时将直接作用于当前选区。'
@@ -198,18 +202,19 @@ export default function ToolPanel({
         type="primary"
         size="small"
         icon={<ThunderboltOutlined />}
-        loading={invoke.isPending}
-        disabled={invalidTarget}
-        onClick={() => invoke.mutate()}
+        loading={busy}
+        disabled={invalidTarget || !onInvoke}
+        onClick={run}
         className="h-7! text-xs! font-medium rounded!"
       >
         执行 {tool.label}
       </Button>
 
-      {invoke.data && <p className="text-emerald-600 text-xs m-0">{invoke.data.message}</p>}
-      {invoke.isError && (
-        <p className="text-red-500 text-xs m-0">{(invoke.error as Error).message}</p>
+      {busy && (
+        <p className="text-muted text-xs m-0">正在写入画布，完成后才能执行下一个工具。</p>
       )}
+      {result && <p className="text-success-600 text-xs m-0">{result}</p>}
+      {error && <p className="text-danger-600 text-xs m-0">{error}</p>}
     </div>
   )
 }
@@ -225,12 +230,12 @@ function ParamField({
 }) {
   return (
     <label className="block">
-      <span className="text-slate-600 mb-1 flex items-center gap-1 text-xs font-medium">
+      <span className="text-ink-600 mb-1 flex items-center gap-1 text-xs font-medium">
         {param.label}
-        {param.required && <span className="text-red-500">*</span>}
+        {param.required && <span className="text-danger">*</span>}
         {param.agent_hidden && (
           <Tooltip title="模型不可见的内部字段">
-            <LockOutlined className="text-slate-400 text-[10px]" />
+            <LockOutlined className="text-muted text-[10px]" />
           </Tooltip>
         )}
       </span>
@@ -238,7 +243,7 @@ function ParamField({
       <FieldControl param={param} value={value} onChange={onChange} />
 
       {param.description && (
-        <span className="text-slate-400 mt-0.5 block text-[10px] leading-tight">
+        <span className="text-muted mt-0.5 block text-xs leading-tight">
           {param.description}
         </span>
       )}
@@ -282,6 +287,27 @@ function FieldControl({
         max={param.max ?? undefined}
         precision={param.type === 'integer' ? 0 : undefined}
       />
+    )
+  }
+
+  if (param.name === 'fill' || param.name === 'color') {
+    const hex = typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) ? value : '#ffffff'
+    return (
+      <div className="flex items-center gap-2">
+        <ColorPicker
+          size="small"
+          disabledAlpha
+          value={hex}
+          onChangeComplete={(color) => onChange(color.toHexString())}
+        />
+        <Input
+          size="small"
+          value={(value as string) ?? ''}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="#ffffff"
+          className="flex-1 font-mono"
+        />
+      </div>
     )
   }
 

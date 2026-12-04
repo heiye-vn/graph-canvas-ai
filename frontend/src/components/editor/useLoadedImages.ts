@@ -73,14 +73,26 @@ export function useLoadedImages(urls: Record<string, string>): {
 
   const reload = useCallback(() => setNonce((value) => value + 1), [])
   // 按当前引用计算，不能拿旧文档的图片数量判断新文档是否就绪。
-  const images: ImageMap = {}
-  const failed: string[] = []
-  let pending = false
-  for (const [assetId, url] of Object.entries(urls)) {
-    if (loaded[assetId] && cacheRef.current[assetId]?.path === pathOf(url)) {
-      images[assetId] = loaded[assetId]
-    } else if (failures[assetId] === url) failed.push(assetId)
-    else pending = true
-  }
-  return { images, pending, failed, reload }
+  //
+  // 必须 useMemo：不包的话每次渲染都新建一个 images 对象，引用每帧都变 ——
+  // CanvasStage 里依赖 images 的 effect（attach Transformer）会每次渲染都重跑，
+  // memo 过的 LayerNode 也全部失效，笔刷涂抹时每个 mousemove 都触发一次
+  // 全图层重渲染。
+  //
+  // 依赖里**不写 urls**：调用方是内联对象，引用每次渲染都变，写进去等于没包。
+  // 改用 signature（urls 的内容）判断「要加载哪些图」变没变；loaded / failures
+  // 变了才说明真的有图就绪或失败，这时必须重算。
+  return useMemo(() => {
+    const images: ImageMap = {}
+    const failed: string[] = []
+    let pending = false
+    for (const [assetId, url] of Object.entries(urls)) {
+      if (loaded[assetId] && cacheRef.current[assetId]?.path === pathOf(url)) {
+        images[assetId] = loaded[assetId]
+      } else if (failures[assetId] === url) failed.push(assetId)
+      else pending = true
+    }
+    return { images, pending, failed, reload }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signature, loaded, failures, reload])
 }

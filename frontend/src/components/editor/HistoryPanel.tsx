@@ -4,46 +4,38 @@
  * 两端对齐排版，操作名居左，序号/状态居右。
  */
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Button, Tooltip } from 'antd'
 import { RedoOutlined, UndoOutlined } from '@ant-design/icons'
 
-import { getHistory, redoStep, undoStep } from '@/api/history'
-import type { SessionOut } from '@/api/sessions'
+import { getHistory } from '@/api/history'
 
-export default function HistoryPanel({ sessionId }: { sessionId: string }) {
-  const queryClient = useQueryClient()
-
+/**
+ * 撤销/重做**不由本组件发起**。
+ *
+ * 以前这里自带一套 useMutation，和顶栏、快捷键那套互不知情：面板里点一次撤销、
+ * 同时按 Ctrl+Z，两条请求一前一后飞出去 = 一次退两步。现在三处都调用父级传下来的
+ * 同一份 mutation，`busy` 也来自父级的「文档写入中」判定（工具调用在飞时同样禁用）。
+ */
+export default function HistoryPanel({
+  sessionId,
+  canUndo = false,
+  canRedo = false,
+  busy = false,
+  onUndo,
+  onRedo,
+}: {
+  sessionId: string
+  canUndo?: boolean
+  canRedo?: boolean
+  busy?: boolean
+  onUndo?: () => void
+  onRedo?: () => void
+}) {
   const history = useQuery({
     queryKey: ['history', sessionId],
     queryFn: () => getHistory(sessionId),
     retry: false,
-  })
-
-  function adopt(result: {
-    session: SessionOut
-    can_undo: boolean
-    can_redo: boolean
-    seq: number
-  }) {
-    queryClient.setQueryData(['session', sessionId], result.session)
-    queryClient.setQueryData(['history', sessionId], (prev: unknown) => ({
-      seq: result.seq,
-      can_undo: result.can_undo,
-      can_redo: result.can_redo,
-      items: (prev as { items?: unknown[] } | undefined)?.items ?? [],
-    }))
-    void queryClient.invalidateQueries({ queryKey: ['history', sessionId] })
-  }
-
-  const undo = useMutation({
-    mutationFn: () => undoStep(sessionId),
-    onSuccess: adopt,
-  })
-
-  const redo = useMutation({
-    mutationFn: () => redoStep(sessionId),
-    onSuccess: adopt,
   })
 
   const state = history.data
@@ -52,29 +44,29 @@ export default function HistoryPanel({ sessionId }: { sessionId: string }) {
   return (
     <div className="select-none text-xs">
       <div className="mb-2 flex items-center justify-between">
-        <span className="text-slate-600 font-medium">编辑记录</span>
+        <span className="text-ink-600 font-medium">编辑记录</span>
         <div className="flex items-center gap-1">
-          <Tooltip title={state?.can_undo ? '撤销 (Ctrl+Z)' : '无撤销项'}>
+          <Tooltip title={canUndo ? '撤销 (Ctrl+Z)' : '无撤销项'}>
             <Button
               size="small"
               type="text"
               icon={<UndoOutlined className="text-xs" />}
-              disabled={!state?.can_undo}
-              loading={undo.isPending}
-              onClick={() => undo.mutate()}
-              className="h-6! w-6! text-slate-500 hover:text-slate-800"
+              disabled={!canUndo || busy}
+              loading={busy}
+              onClick={() => onUndo?.()}
+              className="h-6! w-6! text-ink-500 hover:text-ink-800"
               aria-label="撤销"
             />
           </Tooltip>
-          <Tooltip title={state?.can_redo ? '重做 (Ctrl+Y)' : '无重选项'}>
+          <Tooltip title={canRedo ? '重做 (Ctrl+Y)' : '无重选项'}>
             <Button
               size="small"
               type="text"
               icon={<RedoOutlined className="text-xs" />}
-              disabled={!state?.can_redo}
-              loading={redo.isPending}
-              onClick={() => redo.mutate()}
-              className="h-6! w-6! text-slate-500 hover:text-slate-800"
+              disabled={!canRedo || busy}
+              loading={busy}
+              onClick={() => onRedo?.()}
+              className="h-6! w-6! text-ink-500 hover:text-ink-800"
               aria-label="重做"
             />
           </Tooltip>
@@ -82,7 +74,7 @@ export default function HistoryPanel({ sessionId }: { sessionId: string }) {
       </div>
 
       {items.length === 0 ? (
-        <p className="text-slate-400 m-0 py-1.5 text-[11px]">暂无操作记录</p>
+        <p className="text-muted m-0 py-1.5 text-xs">暂无操作记录</p>
       ) : (
         <div className="space-y-1 max-h-48 overflow-y-auto pr-0.5">
           {items.map((entry) => {
@@ -94,16 +86,16 @@ export default function HistoryPanel({ sessionId }: { sessionId: string }) {
                 key={entry.seq}
                 className={`flex items-center justify-between py-1 px-1.5 rounded transition-colors ${
                   current
-                    ? 'bg-blue-50/80 text-blue-900 font-medium'
+                    ? 'bg-brand-soft/80 text-brand-900 font-medium'
                     : undone
-                      ? 'text-slate-400 opacity-60'
-                      : 'text-slate-600 hover:bg-slate-50'
+                      ? 'text-muted opacity-60'
+                      : 'text-ink-600 hover:bg-canvas'
                 }`}
               >
                 <span className={`truncate text-xs ${undone ? 'line-through' : ''}`}>
                   {entry.label}
                 </span>
-                <span className="font-mono text-[10px] text-slate-400 tabular-nums shrink-0 ml-2">
+                <span className="font-mono text-xs text-muted tabular-nums shrink-0 ml-2">
                   #{entry.seq}
                 </span>
               </div>

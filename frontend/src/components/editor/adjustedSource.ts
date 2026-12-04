@@ -22,23 +22,40 @@ export type DrawableSource = HTMLImageElement | HTMLCanvasElement
  *
  * 没有调整时**直接返回原图**：每次操作都拷一张 bitmap 的话，
  * 拖一次明度滑块就等于排了一串等值但不同地址的 bitmap，内存悄悄涨上去。
+ *
+ * @param displayScale 这张图在屏幕上实际占的像素 ÷ 原图像素（Stage 倍率 × DPR）。
+ *   **不传就是 1（导出用原图分辨率）**。预览时必须传：
+ *   3000×3000 的原图每帧要分配 36MB 并遍历 900 万像素，而 Stage 通常只按
+ *   0.3–1 倍显示 —— 算出来的 900 万像素里有 90% 会被浏览器缩掉，纯属白算。
+ *   按显示尺寸算，单帧成本降到 1/10 以下，拖滑杆才跟得上手。
  */
 export function adjustedSource(
   source: HTMLImageElement,
   adjustments: Adjustments | undefined,
+  displayScale = 1,
 ): DrawableSource {
   if (!hasAdjustments(adjustments)) return source
   if (!adjustments) return source
 
+  // 夹在 (0, 1]：只缩小不放大。放大插值出来的像素调色是浪费，而且放大了
+  // 也看不出更多细节；传 0 / 负数 / NaN 一律回退到 1（按原图算）。
+  const ratio =
+    Number.isFinite(displayScale) && displayScale > 0
+      ? Math.min(1, displayScale)
+      : 1
   const canvas = document.createElement('canvas')
-  canvas.width = source.naturalWidth
-  canvas.height = source.naturalHeight
+  canvas.width = Math.max(1, Math.round(source.naturalWidth * ratio))
+  canvas.height = Math.max(1, Math.round(source.naturalHeight * ratio))
 
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) return source
 
   try {
-    ctx.drawImage(source, 0, 0)
+    // 缩放交给 drawImage 的高质量插值：这一步只发生一次，之后整条像素链路
+    // 都在小图上跑
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height)
     const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
     // 与后端 _adjust_numpy 同序：颜色 → 锐化/清晰度 → 晕影
     const colored = adjustPixels(imageData.data, adjustments)
