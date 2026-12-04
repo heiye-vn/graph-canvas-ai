@@ -127,6 +127,7 @@ def create_app() -> FastAPI:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=["http://localhost:7401", "http://127.0.0.1:7401"],
+            allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+):7401$",
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
@@ -149,9 +150,10 @@ def create_app() -> FastAPI:
     app.include_router(usage.router, prefix=settings.api_prefix)
 
     # SSE 不挂业务前缀，便于反向代理单独关掉缓冲
-    from app.routers import events
+    from app.routers import events, storage_proxy
 
     app.include_router(events.router)
+    app.include_router(storage_proxy.router)
 
     _mount_frontend(app)
     return app

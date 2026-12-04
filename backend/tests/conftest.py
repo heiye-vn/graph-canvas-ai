@@ -35,6 +35,7 @@ _TEST_ENV = {
     "S3_ACCESS_KEY": "retouch",
     "S3_SECRET_KEY": "retouch_dev",
     "S3_BUCKET": "retouch-test",
+    "S3_PUBLIC_BASE_URL": "",
     # pyjwt 会对 <32 字节的 HS256 密钥告警；测试用也按正规长度来
     "JWT_SECRET": os.getenv("TEST_JWT_SECRET", "test-only-secret-please-do-not-use-in-prod"),
     "JWT_TTL_HOURS": "1",

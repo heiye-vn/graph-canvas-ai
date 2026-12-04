@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     s3_secret_key: str
     s3_bucket: str = "retouch"
     s3_region: str = "us-east-1"
+    # 面向浏览器的对象存储 URL 前缀：默认 "/_s3" 走同源反向代理，
+    # 避免把内网 MinIO（127.0.0.1:7413 / minio:9000）直接暴露到局域网；
+    # 若对象存储已支持公网直连（如 OSS/S3），置空字符串即可直出原始预签名 URL。
+    s3_public_base_url: str = "/_s3"
 
     # ---- 鉴权（必填）----
     jwt_secret: str

@@ -15,7 +15,8 @@ export default defineConfig({
     },
   },
   server: {
-    host: '127.0.0.1',
+    // 默认监听局域网网卡，启动时同时输出 Local 与 Network 访问地址
+    host: true,
     port: 7401,
     strictPort: true,
     proxy: {
@@ -31,6 +32,11 @@ export default defineConfig({
       // 探针与 SSE 刻意不挂 /api 前缀（后端同规则），便于反向代理单独关闭缓冲
       '/health': { target: API_TARGET, changeOrigin: true },
       '/ready': { target: API_TARGET, changeOrigin: true },
+      // 同源对象存储代理：转发到后端 /_s3，使局域网设备无需直连本机 MinIO
+      '/_s3': {
+        target: API_TARGET,
+        changeOrigin: true,
+      },
       '/events': {
         target: API_TARGET,
         changeOrigin: true,

@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
@@ -77,13 +79,29 @@ def delete_object(key: str) -> None:
     _client().delete_object(Bucket=bucket_name(), Key=key)
 
 
+def _rewrite_public_url(url: str) -> str:
+    """按 S3_PUBLIC_BASE_URL 重写发给浏览器的预签名 URL。
+
+    保留原始路径与 SigV4 查询参数；留空时原样返回（直连对象存储）。
+    """
+    public_base = get_settings().s3_public_base_url.strip().rstrip("/")
+    if not public_base:
+        return url
+    parsed = urlsplit(url)
+    path = parsed.path if parsed.path.startswith("/") else f"/{parsed.path}"
+    if parsed.query:
+        return f"{public_base}{path}?{parsed.query}"
+    return f"{public_base}{path}"
+
+
 def presign_get(key: str, ttl: int = _PRESIGN_GET_TTL) -> str:
     """返回可直接访问的临时 URL（桶是私有的，前端一律走预签名）。"""
-    return _client().generate_presigned_url(
+    url = _client().generate_presigned_url(
         "get_object",
         Params={"Bucket": bucket_name(), "Key": key},
         ExpiresIn=ttl,
     )
+    return _rewrite_public_url(url)
 
 
 def presign_put(
@@ -91,11 +109,12 @@ def presign_put(
     content_type: str = "application/octet-stream",
     ttl: int = _PRESIGN_PUT_TTL,
 ) -> str:
-    return _client().generate_presigned_url(
+    url = _client().generate_presigned_url(
         "put_object",
         Params={"Bucket": bucket_name(), "Key": key, "ContentType": content_type},
         ExpiresIn=ttl,
     )
+    return _rewrite_public_url(url)
 
 
 def object_exists(key: str) -> bool:
