@@ -156,17 +156,43 @@ async def cancel(session: AsyncSession, *, user_id: uuid.UUID, run_id: uuid.UUID
 
 
 async def retry_step(session: AsyncSession, *, user_id: uuid.UUID, run_id: uuid.UUID) -> AgentRun:
-    """从失败处续跑：重置失败步，以新输入重启同一线程（用户已确认过，不再设卡）。
+    """从失败处续跑：
+    - 步骤执行失败：重置失败步，以新输入重启同一线程（用户已确认过，不再设卡）。
+    - 规划阶段失败（plan 为空）：重置回 PLANNING 并后台重新规划，前端同步重连 CoT 流。
 
     反思重规划（reflect）是图内的**自动**行为；这个端点是**人工**重试 ——
     自动重试到上限（MAX_REPLANS）降级为 failed 后，就轮到它接手。
     """
     turn = await _get(session, user_id, run_id, lock=True)
+    if turn.status != "failed":
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="当前轮次不是失败状态，无需重试")
+
     failed = next(
         (step for step in reversed(turn.plan) if step["status"] == plan_mod.FAILED), None
     )
-    if turn.status != "failed" or failed is None:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="没有可重试的失败步骤")
+    if failed is None:
+        if turn.plan:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail="没有可重试的失败步骤")
+        # 规划阶段失败（如模型 403/超时/校验失败）：整轮重新规划
+        turn.status = PLANNING
+        turn.error = None
+        turn.reply = None
+        turn.plan = []
+        await session.commit()
+        await session.refresh(turn)
+        _spawn_background(
+            _drive(
+                run_id,
+                input_state={
+                    "plan": [],
+                    "approved": False,
+                    "replans": 0,
+                    "errors": [],
+                },
+            )
+        )
+        return turn
+
     failed["run_id"] = None
     failed["message"] = None
     failed["status"] = plan_mod.PENDING

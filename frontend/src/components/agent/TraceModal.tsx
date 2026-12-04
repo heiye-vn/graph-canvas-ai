@@ -53,9 +53,9 @@ export default function TraceModal({
       footer={null}
       width={560}
     >
-      {trace.isLoading && <p className="text-faint text-xs">加载中…</p>}
+      {trace.isLoading && <p className="text-muted text-xs">加载中…</p>}
       {!trace.isLoading && spans.length === 0 && (
-        <p className="text-faint text-xs">这条对话还没有轨迹数据（可能是旧版本产生的）。</p>
+        <p className="text-muted text-xs">这条对话还没有轨迹数据（可能是旧版本产生的）。</p>
       )}
 
       <div className="space-y-1.5">
@@ -67,7 +67,7 @@ export default function TraceModal({
               </span>
               <span className="min-w-0 flex-1 truncate">{span.name}</span>
               <span
-                className={span.status === 'failed' ? 'text-danger' : 'text-success'}
+                className={span.status === 'failed' ? 'text-danger-600' : 'text-success-700'}
                 title={span.status}
               >
                 {span.status === 'failed' ? '✕' : '✓'}
@@ -81,17 +81,17 @@ export default function TraceModal({
                   style={{ width: `${Math.round(((span.duration_ms ?? 0) / maxDuration) * 100)}%` }}
                 />
               </div>
-              <span className="text-faint w-14 text-right text-[10px] tabular-nums">
+              <span className="text-muted w-14 text-right text-xs tabular-nums">
                 {span.duration_ms != null ? `${span.duration_ms}ms` : '—'}
               </span>
             </div>
 
-            <div className="text-faint mt-1 flex flex-wrap gap-x-3 text-[10px]">
+            <div className="text-muted mt-1 flex flex-wrap gap-x-3 text-xs">
               {span.model && <span>{span.model}</span>}
               {span.tokens_out != null && <span>out {span.tokens_out} tok</span>}
               {span.prompt_version && <span>{span.prompt_version}</span>}
               {span.detail?.error != null && (
-                <span className="text-danger">{String(span.detail.error)}</span>
+                <span className="text-danger-600">{String(span.detail.error)}</span>
               )}
             </div>
           </div>

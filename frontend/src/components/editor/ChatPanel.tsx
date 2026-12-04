@@ -6,7 +6,7 @@
  * 3. 长内容不截断：回复正文展开/收起，步骤说明完整换行显示
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Popover, Tag } from "antd";
 import {
@@ -15,11 +15,15 @@ import {
   ClockCircleOutlined,
   CloseCircleFilled,
   CloseOutlined,
+  CopyOutlined,
+  DownOutlined,
+  EditOutlined,
   FileSearchOutlined,
   HistoryOutlined,
   LoadingOutlined,
   PlusOutlined,
   RedoOutlined,
+  RightOutlined,
   SendOutlined,
   SyncOutlined,
 } from "@ant-design/icons";
@@ -34,7 +38,10 @@ import {
   retryPlan,
 } from "@/api/agent";
 import type { AgentRun, PlanStep } from "@/api/agent";
-import { useRunStream } from "@/hooks/useRunStream";
+import { listTools } from "@/api/tools";
+import { parseAgentError } from "@/domain/errorFormat";
+import { copyText } from "@/lib/clipboard";
+import { isStreamInterrupted, useRunStream } from "@/hooks/useRunStream";
 import { useCotStream } from "@/hooks/useCotStream";
 import CoTStream from "@/components/agent/CoTStream";
 import TraceModal from "@/components/agent/TraceModal";
@@ -107,7 +114,7 @@ function ExpandableText({
   if (text.length <= REPLY_COLLAPSE_CHARS) {
     return (
       <p
-        className={`m-0 whitespace-pre-wrap wrap-break-word ${className ?? ""}`}
+        className={`m-0 select-text whitespace-pre-wrap wrap-break-word ${className ?? ""}`}
       >
         {text}
       </p>
@@ -116,17 +123,94 @@ function ExpandableText({
   return (
     <div>
       <p
-        className={`m-0 whitespace-pre-wrap wrap-break-word ${expanded ? "" : "line-clamp-3"} ${className ?? ""}`}
+        className={`m-0 select-text whitespace-pre-wrap wrap-break-word ${expanded ? "" : "line-clamp-3"} ${className ?? ""}`}
       >
         {text}
       </p>
       <button
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
-        className="mt-1 cursor-pointer text-[11px] font-medium text-blue-600 transition-colors hover:text-blue-700"
+        className="mt-1 cursor-pointer text-xs font-medium text-brand transition-colors hover:text-brand-strong"
       >
         {expanded ? "收起" : "展开全文"}
       </button>
+    </div>
+  );
+}
+
+/** 轻量复制按钮：带 1.5s「已复制」状态反馈 */
+function CopyActionButton({
+  text,
+  label = "复制",
+  title = "复制到剪贴板",
+  className = "",
+}: {
+  text: string;
+  label?: string;
+  title?: string;
+  className?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  async function onCopy() {
+    const ok = await copyText(text);
+    if (!ok) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => void onCopy()}
+      title={title}
+      className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-xs transition-colors ${className}`}
+    >
+      {copied ? <CheckOutlined className="text-success-600" /> : <CopyOutlined />}
+      <span>{copied ? "已复制" : label}</span>
+    </button>
+  );
+}
+
+/** 友好报错告警块：人话摘要 + 默认折叠的技术详情 + 一键复制 */
+function FriendlyErrorBox({ rawError }: { rawError: string }) {
+  const [showDetail, setShowDetail] = useState(false);
+  const { summary, detail } = useMemo(() => parseAgentError(rawError), [rawError]);
+
+  return (
+    <div className="space-y-2 rounded-lg border border-danger-200 bg-danger-50/75 p-2.5 text-xs">
+      <p className="m-0 select-text leading-relaxed font-medium text-danger-700">
+        {summary}
+      </p>
+      {detail && (
+        <div className="space-y-1.5 border-t border-danger-200/70 pt-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setShowDetail((prev) => !prev)}
+              className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-danger-600/90 transition-colors hover:text-danger-700"
+            >
+              {showDetail ? (
+                <DownOutlined className="text-[10px]" />
+              ) : (
+                <RightOutlined className="text-[10px]" />
+              )}
+              <span>{showDetail ? "收起技术详情" : "查看技术详情"}</span>
+            </button>
+            <CopyActionButton
+              text={detail}
+              label="复制报错"
+              title="复制完整错误信息用于排查"
+              className="text-[11px] text-danger-600/90 hover:bg-danger-100/70 hover:text-danger-700"
+            />
+          </div>
+          {showDetail && (
+            <pre className="m-0 max-h-36 overflow-auto rounded bg-paper/90 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-ink-600 select-text border border-danger-200/60">
+              {detail}
+            </pre>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -146,12 +230,28 @@ export default function ChatPanel({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   /** 历史是否已灌入过：点过「新对话」或已恢复过就不再回灌，否则清空后又被填满 */
   const restoredRef = useRef(false);
   const messagesRef = useRef<ChatMessage[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   /** 从「历史」跳转过来的那一轮，滚动定位并高亮 */
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+
+  // 工具中文名映射（复用全局 /api/tools 缓存，零额外请求）
+  const toolsQuery = useQuery({ queryKey: ["tools"], queryFn: listTools });
+  const toolLabels = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const item of toolsQuery.data?.items ?? []) {
+      map[item.name] = item.label;
+    }
+    return map;
+  }, [toolsQuery.data]);
+
+  function fillInput(text: string) {
+    setInput(text);
+    window.requestAnimationFrame(() => inputRef.current?.focus());
+  }
 
   // 恢复现场：这个会话的历史对话轮
   const history = useQuery({
@@ -253,17 +353,17 @@ export default function ChatPanel({
   const busy = plan.isPending;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-slate-50/60">
+    <div className="flex h-full min-h-0 flex-col bg-canvas/60">
       {/* 顶栏：标题 + 两个动作。不做胶囊分段控件 —— 那是模板，不是产品 */}
-      <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 py-2.5">
-        <span className="text-[13px] font-semibold text-slate-700">对话</span>
+      <div className="flex shrink-0 items-center justify-between border-b border-line bg-paper px-4 py-2.5">
+        <span className="text-[13px] font-semibold text-ink-700">对话</span>
         <div className="flex items-center gap-0.5">
           <button
             type="button"
             onClick={startNewChat}
             disabled={busy}
             title="新对话"
-            className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-ink-500 transition-colors hover:bg-soft hover:text-ink-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <PlusOutlined className="text-[10px]" />
             <span>新对话</span>
@@ -301,9 +401,9 @@ export default function ChatPanel({
               type="button"
               disabled={busy}
               title="历史对话"
-              className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-ink-500 transition-colors hover:bg-soft hover:text-ink-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <HistoryOutlined className="text-[11px]" />
+              <HistoryOutlined className="text-xs" />
               <span>历史</span>
             </button>
           </Popover>
@@ -331,16 +431,16 @@ export default function ChatPanel({
         {messages.length === 0 &&
           !history.isError &&
           (history.isLoading ? (
-            <div className="flex items-center gap-2 p-3 text-[13px] text-slate-400">
+            <div className="flex items-center gap-2 p-3 text-[13px] text-muted">
               <LoadingOutlined />
               <span>对话载入中…</span>
             </div>
           ) : (
             <div className="pt-2">
-              <p className="m-0 text-[15px] font-semibold text-slate-800">
+              <p className="m-0 text-[15px] font-semibold text-ink-800">
                 想怎么改这张图？
               </p>
-              <p className="m-0 mt-1 text-xs leading-relaxed text-slate-400">
+              <p className="m-0 mt-1 text-xs leading-relaxed text-muted">
                 用大白话说就行，支持多步指令，AI 会先列出执行计划等你确认。
               </p>
               <div className="mt-4 flex flex-col gap-1">
@@ -349,10 +449,10 @@ export default function ChatPanel({
                     key={text}
                     type="button"
                     onClick={() => send(text)}
-                    className="group flex cursor-pointer items-center justify-between rounded-lg px-3 py-2.5 text-left text-[13px] text-slate-600 transition-colors hover:bg-white hover:text-blue-600 hover:shadow-xs"
+                    className="group flex cursor-pointer items-center justify-between rounded-lg px-3 py-2.5 text-left text-[13px] text-ink-600 transition-colors hover:bg-paper hover:text-brand hover:shadow-xs"
                   >
                     <span>{text}</span>
-                    <span className="text-slate-300 transition-all group-hover:translate-x-0.5 group-hover:text-blue-500">
+                    <span className="text-muted transition-all group-hover:translate-x-0.5 group-hover:text-brand">
                       →
                     </span>
                   </button>
@@ -363,10 +463,29 @@ export default function ChatPanel({
 
         {messages.map((message, index) =>
           message.role === "user" ? (
-            <div key={index} className="flex justify-end">
-              <div className="max-w-[85%] rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2.5 text-[13px] leading-relaxed text-white shadow-sm">
+            <div key={index} className="group flex flex-col items-end gap-1">
+              <div className="max-w-[85%] select-text rounded-2xl rounded-br-md bg-brand px-3.5 py-2.5 text-[13px] leading-relaxed text-paper shadow-sm whitespace-pre-wrap wrap-break-word">
                 {message.text}
               </div>
+              {message.text && (
+                <div className="flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
+                  <CopyActionButton
+                    text={message.text}
+                    label="复制"
+                    title="复制这条指令"
+                    className="text-[11px] text-muted hover:bg-soft hover:text-ink-700"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fillInput(message.text!)}
+                    title="填入输入框重新编辑发送"
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] text-muted transition-colors hover:bg-soft hover:text-ink-700"
+                  >
+                    <EditOutlined />
+                    <span>复用</span>
+                  </button>
+                </div>
+              )}
             </div>
           ) : message.runId ? (
             <div
@@ -374,28 +493,31 @@ export default function ChatPanel({
               data-run-id={message.runId}
               className={
                 activeRunId === message.runId
-                  ? "rounded-xl ring-1 ring-blue-300/80 transition-shadow"
+                  ? "rounded-xl ring-1 ring-brand-300/80 transition-shadow"
                   : "rounded-xl"
               }
             >
               <PlanCard
                 runId={message.runId}
+                toolLabels={toolLabels}
                 onQueuedRun={onQueuedRun}
                 onChanged={onChanged}
               />
             </div>
           ) : (
-            <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] leading-relaxed text-red-600">
-              {message.text}
-            </div>
+            <FriendlyErrorBox
+              key={index}
+              rawError={message.text || "请求发送失败，请稍后重试。"}
+            />
           ),
         )}
       </div>
 
       {/* 底部输入区 */}
-      <div className="shrink-0 border-t border-slate-200 bg-white p-3.5">
-        <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-2.5 transition-all focus-within:border-blue-400 focus-within:bg-white focus-within:shadow-xs">
+      <div className="shrink-0 border-t border-line bg-paper p-3.5">
+        <div className="rounded-xl border border-line bg-canvas/50 p-2.5 transition-all focus-within:border-brand-400 focus-within:bg-paper focus-within:shadow-xs">
           <textarea
+            ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -409,10 +531,10 @@ export default function ChatPanel({
             placeholder="说明要怎么改，例如：去背景再水平翻转"
             disabled={busy}
             rows={2}
-            className="w-full resize-none border-none bg-transparent p-0 text-[13px] leading-relaxed text-slate-800 placeholder-slate-400 outline-none"
+            className="w-full resize-none border-none bg-transparent p-0 text-[13px] leading-relaxed text-ink-800 placeholder-ink-400 outline-none"
           />
-          <div className="mt-1.5 flex items-center justify-between border-t border-slate-100 pt-2">
-            <span className="text-[11px] text-slate-400">
+          <div className="mt-1.5 flex items-center justify-between border-t border-soft pt-2">
+            <span className="text-xs text-muted">
               回车发送 · Shift + 回车换行
             </span>
             <Button
@@ -433,13 +555,15 @@ export default function ChatPanel({
   );
 }
 
-/** 单条计划卡片：状态头 + CoT + 回复正文 + 步骤列表 + 动作栏 */
+/** 单条计划卡片：状态头 + 错误块 + CoT + 回复正文 + 步骤列表 + 动作栏 */
 function PlanCard({
   runId,
+  toolLabels,
   onQueuedRun,
   onChanged,
 }: {
   runId: string;
+  toolLabels: Record<string, string>;
   onQueuedRun?: (runId: string, tool: string) => void;
   onChanged?: () => void;
 }) {
@@ -477,6 +601,9 @@ function PlanCard({
       step.status === "queued" && step.run_id && step.tool !== "text_to_image",
   );
   const stream = useRunStream(watching?.run_id ?? null);
+  // 流断了但任务还没到终态：useRunStream 已用 REST 兜过一次真实状态，
+  // 兜底也没拿到时这里给出提示与重连入口，而不是让卡片永远转圈。
+  const interrupted = Boolean(watching) && isStreamInterrupted(stream);
 
   useEffect(() => {
     if (watching?.run_id && reportedRef.current !== watching.run_id) {
@@ -487,6 +614,9 @@ function PlanCard({
 
   useEffect(() => {
     if (!watching?.run_id || !stream.closed || busy) return;
+    // status 为 null 只有两种可能：流刚订阅还没收到快照（closed 不会为真），
+    // 或断流后 REST 兜底也失败了 —— 后者不能在这里 continuePlan，
+    // 因为我们并不知道这一步是成功了还是失败了。
     if (stream.status === null) return;
     setBusy(true);
     continuePlan(runId, watching.run_id)
@@ -497,14 +627,14 @@ function PlanCard({
       })
       .catch((err) => setError((err as Error).message))
       .finally(() => setBusy(false));
-  }, [stream.closed, watching?.run_id]);
+  }, [stream.closed, stream.status, watching?.run_id]);
 
   if (error && !run) {
-    return <p className="text-[13px] text-red-500">{error}</p>;
+    return <p className="text-[13px] text-danger-600">{error}</p>;
   }
   if (!run) {
     return (
-      <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-3.5 text-[13px] text-slate-400">
+      <div className="flex items-center gap-2 rounded-xl border border-line bg-paper p-3.5 text-[13px] text-muted">
         <LoadingOutlined />
         <span>计划载入中…</span>
       </div>
@@ -527,26 +657,52 @@ function PlanCard({
   };
 
   const hasFailed = run.plan.some((step) => step.status === "failed");
+  const canRetry = run.status === "failed" && (hasFailed || run.plan.length === 0);
+
+  const copyPayload = (() => {
+    const parts: string[] = [];
+    if (run.reply) parts.push(run.reply);
+    if (run.error) parts.push(parseAgentError(run.error).summary);
+    if (run.plan.length > 0) {
+      parts.push(
+        run.plan
+          .map((step, idx) => {
+            const label = toolLabels[step.tool] ?? step.tool;
+            return `${idx + 1}. ${label}${step.message ? `：${step.message}` : ""}`;
+          })
+          .join("\n"),
+      );
+    }
+    return parts.join("\n\n").trim();
+  })();
 
   return (
-    <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5 text-[13px] shadow-xs">
-      {/* 头部状态 */}
-      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-        <div className="flex items-center gap-1.5">
-          <StatusBadge status={run.status} />
-          {run.error && (
-            <span className="font-medium text-red-500">{run.error}</span>
+    <div className="space-y-2.5 rounded-xl border border-line bg-paper p-3.5 text-[13px] shadow-xs">
+      {/* 头部状态：左侧状态徽标，右侧操作组固定不换行，绝不被长错误挤压 */}
+      <div className="flex items-center justify-between gap-2 border-b border-soft pb-2">
+        <StatusBadge status={run.status} />
+        <div className="flex shrink-0 items-center gap-1.5">
+          {copyPayload && (
+            <CopyActionButton
+              text={copyPayload}
+              label="复制"
+              title="复制本条回复与执行结果"
+              className="text-muted hover:bg-soft hover:text-ink-700"
+            />
           )}
+          <button
+            type="button"
+            onClick={() => setTraceOpen(true)}
+            className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-xs text-muted transition-colors hover:bg-soft hover:text-ink-700"
+          >
+            <FileSearchOutlined />
+            <span>审计</span>
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={() => setTraceOpen(true)}
-          className="flex cursor-pointer items-center gap-1 text-xs text-slate-400 transition-colors hover:text-slate-600"
-        >
-          <FileSearchOutlined />
-          <span>审计</span>
-        </button>
       </div>
+
+      {/* 独立友好错误块：人话摘要 + 可折叠技术详情 */}
+      {run.error && <FriendlyErrorBox rawError={run.error} />}
 
       <CoTStream
         items={cot.items}
@@ -554,46 +710,66 @@ function PlanCard({
         defaultOpen={run.status === "planning"}
       />
 
-      {run.reply && (
-        <ExpandableText
-          text={run.reply}
-          className="text-[13px] leading-relaxed text-slate-600"
-        />
-      )}
-
-      {/* 步骤列表：说明文字完整换行，不截断 */}
-      {run.plan.length > 0 && (
-        <div className="space-y-1.5 pt-0.5">
-          {run.plan.map((step, idx) => (
-            <div
-              key={step.id}
-              className="rounded-lg border border-slate-100 bg-slate-50/80 px-3 py-2 transition-colors hover:bg-slate-50"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="font-mono text-xs font-semibold text-slate-400">
-                    {idx + 1}.
-                  </span>
-                  <span className="truncate font-medium text-slate-700">
-                    {step.tool}
-                  </span>
-                </div>
-                <StepStatusBadge status={step.status} />
-              </div>
-              {step.message && (
-                <p className="m-0 mt-1 wrap-break-word pl-5 text-xs leading-relaxed text-slate-400">
-                  {step.message}
-                </p>
-              )}
-            </div>
-          ))}
+      {/* 断流但这一步还没落地：明确告诉用户「还在跑、可以重连」，
+          否则卡片停在这里转圈，用户只能刷新页面。 */}
+      {interrupted && (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-warn-200 bg-warn-50 px-3 py-2 text-xs text-warn-800">
+          <span>进度连接已中断，这一步可能仍在处理。</span>
+          <button
+            type="button"
+            onClick={stream.reconnect}
+            className="shrink-0 cursor-pointer font-medium text-warn-900 underline underline-offset-2"
+          >
+            重新连接
+          </button>
         </div>
       )}
 
-      {/* 动作按钮栏 */}
-      {(run.status === "awaiting_confirm" ||
-        (run.status === "failed" && hasFailed)) && (
-        <div className="mt-2.5 flex items-center gap-2 border-t border-slate-100 pt-2.5">
+      {run.reply && (
+        <ExpandableText
+          text={run.reply}
+          className="text-[13px] leading-relaxed text-ink-600"
+        />
+      )}
+
+      {/* 步骤列表：优先中文工具名，说明文字完整换行且可自由划选 */}
+      {run.plan.length > 0 && (
+        <div className="space-y-1.5 pt-0.5">
+          {run.plan.map((step, idx) => {
+            const label = toolLabels[step.tool] ?? step.tool;
+            return (
+              <div
+                key={step.id}
+                className="rounded-lg border border-soft bg-canvas/80 px-3 py-2 transition-colors hover:bg-canvas"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="font-mono text-xs font-semibold text-muted">
+                      {idx + 1}.
+                    </span>
+                    <span
+                      className="truncate font-medium text-ink-700 select-text"
+                      title={step.tool}
+                    >
+                      {label}
+                    </span>
+                  </div>
+                  <StepStatusBadge status={step.status} />
+                </div>
+                {step.message && (
+                  <p className="m-0 mt-1 select-text wrap-break-word pl-5 text-xs leading-relaxed text-muted">
+                    {step.message}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 动作按钮栏：待确认 / 步骤失败 / 规划失败均提供明确操作 */}
+      {(run.status === "awaiting_confirm" || canRetry) && (
+        <div className="mt-2.5 flex items-center gap-2 border-t border-soft pt-2.5">
           {run.status === "awaiting_confirm" && (
             <>
               <Button
@@ -617,7 +793,7 @@ function PlanCard({
               </Button>
             </>
           )}
-          {run.status === "failed" && hasFailed && (
+          {canRetry && (
             <Button
               size="small"
               icon={<RedoOutlined />}
@@ -625,13 +801,13 @@ function PlanCard({
               onClick={() => act(() => retryPlan(run.id))}
               className="h-7! px-3! text-[13px]! rounded-lg!"
             >
-              重试失败步骤
+              {hasFailed ? "重试失败步骤" : "重新规划"}
             </Button>
           )}
         </div>
       )}
 
-      {error && <p className="m-0 text-[13px] text-red-500">{error}</p>}
+      {error && <FriendlyErrorBox rawError={error} />}
       <TraceModal
         runId={run.id}
         open={traceOpen}
@@ -644,7 +820,7 @@ function PlanCard({
 function StepStatusBadge({ status }: { status: PlanStep["status"] }) {
   if (status === "succeeded") {
     return (
-      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success-50 px-2 py-0.5 text-xs font-medium text-success-700">
         <CheckCircleFilled className="text-[10px]" />
         <span>已完成</span>
       </span>
@@ -652,7 +828,7 @@ function StepStatusBadge({ status }: { status: PlanStep["status"] }) {
   }
   if (status === "running" || status === "queued") {
     return (
-      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand-strong">
         <SyncOutlined spin className="text-[10px]" />
         <span>执行中</span>
       </span>
@@ -660,14 +836,14 @@ function StepStatusBadge({ status }: { status: PlanStep["status"] }) {
   }
   if (status === "failed") {
     return (
-      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-700">
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-danger-50 px-2 py-0.5 text-xs font-medium text-danger-700">
         <CloseCircleFilled className="text-[10px]" />
         <span>失败</span>
       </span>
     );
   }
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-400">
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-soft px-2 py-0.5 text-xs font-medium text-muted">
       <ClockCircleOutlined className="text-[10px]" />
       <span>等待</span>
     </span>
@@ -678,9 +854,9 @@ function StatusBadge({ status }: { status: AgentRun["status"] }) {
   const item = RUN_STATUS_META[status] ?? { text: status, color: "default" };
   return (
     <Tag
-      bordered={false}
+      variant="filled"
       color={item.color}
-      className="m-0 px-2 py-0.5 text-[11px] leading-tight"
+      className="m-0 px-2 py-0.5 text-xs leading-tight"
     >
       {item.text}
     </Tag>
@@ -701,7 +877,7 @@ function HistoryList({
 }) {
   if (loading) {
     return (
-      <div className="flex w-72 items-center gap-2 px-1 py-3 text-[13px] text-slate-400">
+      <div className="flex w-72 items-center gap-2 px-1 py-3 text-[13px] text-muted">
         <LoadingOutlined />
         <span>历史加载中…</span>
       </div>
@@ -709,7 +885,7 @@ function HistoryList({
   }
   if (runs.length === 0) {
     return (
-      <div className="w-72 px-1 py-3 text-[13px] text-slate-400">
+      <div className="w-72 px-1 py-3 text-[13px] text-muted">
         这个会话还没有对话记录。
       </div>
     );
@@ -717,7 +893,7 @@ function HistoryList({
   return (
     <div className="w-72">
       <div className="max-h-80 overflow-y-auto pr-0.5">
-        <p className="m-0 mb-1 px-1.5 text-xs font-medium text-slate-400">
+        <p className="m-0 mb-1 px-1.5 text-xs font-medium text-muted">
           本会话共 {runs.length} 轮，点击回看
         </p>
         <div className="flex flex-col gap-0.5">
@@ -727,18 +903,18 @@ function HistoryList({
               type="button"
               onClick={() => onPick(run.id)}
               className={`w-full cursor-pointer rounded-md px-2 py-1.5 text-left transition-colors ${
-                activeRunId === run.id ? "bg-blue-50" : "hover:bg-slate-50"
+                activeRunId === run.id ? "bg-brand-soft" : "hover:bg-canvas"
               }`}
             >
               <div className="flex items-center gap-1.5">
-                <span className="shrink-0 font-mono text-[11px] text-slate-400">
+                <span className="shrink-0 font-mono text-xs text-muted">
                   #{index + 1}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-[13px] text-slate-700">
+                <span className="min-w-0 flex-1 truncate text-[13px] text-ink-700">
                   {run.instruction?.trim() || "（未记录指令）"}
                 </span>
               </div>
-              <div className="mt-0.5 flex items-center gap-1 pl-5 text-[11px] text-slate-400">
+              <div className="mt-0.5 flex items-center gap-1 pl-5 text-xs text-muted">
                 <span>{formatWhen(run.created_at)}</span>
                 <span>·</span>
                 <span>{RUN_STATUS_META[run.status]?.text ?? run.status}</span>

@@ -42,28 +42,100 @@ class PlannerError(RuntimeError):
     """
 
 
+def _extract_error_meta(exc: Exception) -> tuple[str | None, str | None, str | None]:
+    """从 OpenAI SDK 异常里提取 (code, message, request_id)，供友好翻译与技术详情展示。"""
+    body = getattr(exc, "body", None)
+    code: str | None = None
+    msg: str | None = None
+    request_id: str | None = getattr(exc, "request_id", None)
+    if isinstance(body, dict):
+        err = body.get("error") if isinstance(body.get("error"), dict) else body
+        if isinstance(err, dict):
+            raw_code = err.get("code") or err.get("type")
+            if raw_code:
+                code = str(raw_code)
+            raw_msg = err.get("message")
+            if raw_msg:
+                msg = str(raw_msg)
+        if not request_id and body.get("request_id"):
+            request_id = str(body["request_id"])
+    return code, msg, request_id
+
+
+def _with_detail(summary: str, detail: str | None) -> str:
+    cleaned = (detail or "").strip()
+    if not cleaned:
+        return summary
+    return f"{summary}\n\n[技术详情]\n{cleaned}"
+
+
 def _describe_llm_error(exc: Exception, *, model: str, base_url: str) -> str:
-    """把 openai SDK 的异常翻成能指导排错的一句话（langchain 只包了一层皮）。"""
+    """把 openai SDK 的异常翻成面向用户的人话摘要，并保留可折叠的技术详情。"""
     import openai
 
     if isinstance(exc, openai.AuthenticationError):
-        return "规划模型鉴权失败（401）：LLM_API_KEY / DASHSCOPE_API_KEY 无效或已过期。"
+        return _with_detail(
+            "模型鉴权失败（401）：请检查 LLM_API_KEY / DASHSCOPE_API_KEY 是否有效或已过期。",
+            f"HTTP 401 · model={model}",
+        )
     if isinstance(exc, openai.NotFoundError):
-        return (
+        return _with_detail(
             f"规划模型不存在（404）：model={model} @ {base_url}。"
             "用百炼时端点必须是 OpenAI 兼容模式 /compatible-mode/v1"
             "（/api/v1 是原生 API 前缀，拼 /chat/completions 必然 404），"
-            "模型名也要用兼容模式支持的（如 qwen-plus / qwen-max）。"
+            "模型名也要用兼容模式支持的（如 qwen-plus / qwen-max）。",
+            str(exc),
         )
     if isinstance(exc, openai.RateLimitError):
-        return "规划模型触发限流（429）：稍后重试，或降低调用频率。"
+        code, msg, req_id = _extract_error_meta(exc)
+        raw = f"{code or ''} {msg or ''} {exc}".lower()
+        if "quota" in raw or "insufficient" in raw or "balance" in raw:
+            summary = "模型调用额度或余额不足（429）：请充值或更换模型后重试。"
+        else:
+            summary = "模型请求过于频繁（429）：请稍等几秒后重试。"
+        detail_parts = [f"HTTP 429 · model={model}"]
+        if code:
+            detail_parts.append(f"code={code}")
+        if req_id:
+            detail_parts.append(f"request_id={req_id}")
+        if msg:
+            detail_parts.append(msg)
+        return _with_detail(summary, " | ".join(detail_parts))
     if isinstance(exc, openai.APITimeoutError):
-        return f"规划模型请求超时：{exc}"
+        return _with_detail("模型响应超时：请稍后重试，或简化指令拆步执行。", str(exc))
     if isinstance(exc, openai.APIConnectionError):
-        return f"规划模型网络不通：{exc}"
+        return _with_detail("规划模型网络不通：请检查网络连接或模型服务地址配置。", str(exc))
     if isinstance(exc, openai.APIStatusError):
-        return f"规划模型调用失败（HTTP {exc.status_code}）：{exc.message}"
-    return f"规划模型调用失败：{exc}"
+        code, msg, req_id = _extract_error_meta(exc)
+        status_code = exc.status_code
+        raw_lower = f"{code or ''} {msg or ''} {exc.message}".lower()
+
+        if "freetieronly" in raw_lower or "free quota exhausted" in raw_lower:
+            summary = (
+                "当前模型的免费额度已用完：请在模型服务控制台关闭「仅使用免费额度」并充值，"
+                "或切换其他可用模型后重试。"
+            )
+        elif any(k in raw_lower for k in ("arrearage", "insufficient", "balance", "quota")):
+            summary = "模型账户余额或额度不足：请充值或更换模型配置后重试。"
+        elif status_code == 403:
+            summary = "模型服务拒绝访问（403）：请检查账号权限、额度设置或当前模型是否已开通。"
+        elif status_code == 400:
+            summary = "模型请求参数被拒绝（400）：当前模型可能不支持该操作，请尝试换种表述或更换模型。"
+        elif status_code >= 500:
+            summary = f"模型服务暂时不可用（HTTP {status_code}）：服务端出现波动，请稍后重试。"
+        else:
+            summary = f"模型调用失败（HTTP {status_code}）：请稍后重试。"
+
+        detail_parts = [f"HTTP {status_code} · model={model}"]
+        if code:
+            detail_parts.append(f"code={code}")
+        if req_id:
+            detail_parts.append(f"request_id={req_id}")
+        detail_body = msg or str(exc.message)
+        if detail_body:
+            detail_parts.append(detail_body)
+        return _with_detail(summary, "\n".join(detail_parts))
+    return _with_detail("规划模型调用失败：请稍后重试。", str(exc))
 
 
 def get_chat_model() -> ChatOpenAI:
