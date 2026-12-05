@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="440" viewBox="0 0 1200 440"
+     role="img" aria-labelledby="wf-title wf-desc">
+  <title id="wf-title">LangGraph 状态机与 ARQ 异步执行链路</title>
+  <desc id="wf-desc">展示 GraphCanvasAgent 的四阶段人机协同状态机：plan 流式规划、confirm_gate 人机确认中断、execute 同步工具与 ARQ 异步排队、observe 观察与最多两次 reflect 反思重规划，以及底部 SSE 思维链流与 LayerDocument 事务快照。</desc>
+
+  <!-- Outer Card -->
+  <rect x="1" y="1" width="1198" height="438" rx="20" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Header Row -->
+  <text x="48" y="54"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif"
+        font-size="30" font-weight="800" fill="#0F1419">LangGraph 人机协同状态机</text>
+  <rect x="420" y="28" width="280" height="32" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="560" y="49" text-anchor="middle"
+        font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+        font-size="15.5" font-weight="600" fill="#1D4ED8">backend/app/agent/graph.py</text>
+  <text x="1152" y="50" text-anchor="end"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif"
+        font-size="18" fill="#536471">先确认计划，再动文档</text>
+
+  <!-- Main 4-Stage Pipeline Cards (y: 86..242) -->
+  <!-- Stage 1: plan -->
+  <g id="node-plan" transform="translate(48 86)">
+    <rect x="0" y="0" width="244" height="156" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+    <rect x="16" y="16" width="102" height="28" rx="6" fill="#EFF6FF"/>
+    <text x="67" y="35" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" font-weight="700" fill="#2563EB">1. plan</text>
+    <text x="16" y="74" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="22" font-weight="700" fill="#0F1419">流式规划 + 校验</text>
+    <text x="16" y="106" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="18" fill="#536471">指令 + 无 UUID 摘要</text>
+    <text x="16" y="134" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="18" fill="#536471">六道规则校验步骤</text>
+  </g>
+
+  <!-- Explicit Arrow 1 -> 2 -->
+  <line x1="292" y1="164" x2="322" y2="164" stroke="#2563EB" stroke-width="2.5"/>
+  <polygon points="332,164 320,157 320,171" fill="#2563EB"/>
+
+  <!-- Stage 2: confirm_gate (Highlighted Interrupt Gate) -->
+  <g id="node-confirm" transform="translate(336 86)">
+    <rect x="0" y="0" width="250" height="156" rx="14" fill="#FFFBEB" stroke="#F59E0B" stroke-width="2"/>
+    <rect x="16" y="16" width="194" height="28" rx="6" fill="#FEF3C7" stroke="#FCD34D" stroke-width="1"/>
+    <text x="113" y="35" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" font-weight="700" fill="#B45309">2. confirm_gate</text>
+    <text x="16" y="74" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="22" font-weight="700" fill="#0F1419">人机确认即图中断</text>
+    <text x="16" y="106" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="18" fill="#536471">interrupt() 落 Postgres</text>
+    <text x="16" y="134" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="18" fill="#536471">点击确认后断点续跑</text>
+  </g>
+
+  <!-- Explicit Arrow 2 -> 3 -->
+  <line x1="586" y1="164" x2="616" y2="164" stroke="#2563EB" stroke-width="2.5"/>
+  <polygon points="626,164 614,157 614,171" fill="#2563EB"/>
+
+  <!-- Stage 3: execute -->
+  <g id="node-execute" transform="translate(630 86)">
+    <rect x="0" y="0" width="254" height="156" rx="14" fill="#131417" stroke="#282A30" stroke-width="1.5"/>
+    <rect x="16" y="16" width="142" height="28" rx="6" fill="#1E3A8A"/>
+    <text x="87" y="35" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" font-weight="700" fill="#93C5FD">3. execute</text>
+    <text x="16" y="74" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="22" font-weight="700" fill="#F8FAFC">同步工具 / ARQ 排队</text>
+    <text x="16" y="106" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="18" fill="#A1A1AA">变换调色直写文档</text>
+    <text x="16" y="134" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="18" fill="#A1A1AA">重任务进 ARQ wait_run</text>
+  </g>
+
+  <!-- Explicit Arrow 3 -> 4 -->
+  <line x1="884" y1="164" x2="914" y2="164" stroke="#2563EB" stroke-width="2.5"/>
+  <polygon points="924,164 912,157 912,171" fill="#2563EB"/>
+
+  <!-- Stage 4: observe -->
+  <g id="node-observe" transform="translate(928 86)">
+    <rect x="0" y="0" width="224" height="156" rx="14" fill="#FFFFFF" stroke="#10B981" stroke-width="1.8"/>
+    <rect x="16" y="16" width="142" height="28" rx="6" fill="#ECFDF5"/>
+    <text x="87" y="35" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" font-weight="700" fill="#047857">4. observe</text>
+    <text x="16" y="74" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="22" font-weight="700" fill="#0F1419">观察与收束</text>
+    <text x="16" y="106" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="18" fill="#536471">成功 → 落快照结束</text>
+    <text x="16" y="134" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="18" fill="#536471">失败 → 反思重规划</text>
+  </g>
+
+  <!-- Reflect Loopback Path (observe -> reflect -> execute) with explicit upward arrowhead -->
+  <path d="M 1040 242 L 1040 284 L 757 284 L 757 254" fill="none" stroke="#D97706" stroke-width="2.2" stroke-dasharray="6 4"/>
+  <polygon points="757,244 750,256 764,256" fill="#D97706"/>
+  <rect x="808" y="266" width="194" height="36" rx="8" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.2"/>
+  <text x="905" y="290" text-anchor="middle"
+        font-family="-apple-system, 'PingFang SC', sans-serif"
+        font-size="18" font-weight="700" fill="#B45309">reflect 重规划 ≤ 2 次</text>
+
+  <!-- Bottom Shared Infrastructure Strips (y: 326..406) -->
+  <g id="infra-strips" transform="translate(48 326)">
+    <!-- Strip 1: SSE Observability -->
+    <rect x="0" y="0" width="538" height="82" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.3"/>
+    <rect x="16" y="18" width="120" height="46" rx="8" fill="#EFF6FF"/>
+    <text x="76" y="47" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20" font-weight="700" fill="#1D4ED8">SSE 流</text>
+    <text x="154" y="38" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="20" font-weight="700" fill="#0F1419">四类增量实时可观测</text>
+    <text x="154" y="66" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="18" fill="#536471">思考 · 决定调用 · 观察 · 反思 + 进度百分比</text>
+
+    <!-- Strip 2: LayerDocument & Snapshot Transaction -->
+    <rect x="566" y="0" width="538" height="82" rx="12" fill="#131417" stroke="#282A30" stroke-width="1.3"/>
+    <rect x="582" y="18" width="132" height="46" rx="8" fill="#1C1D22" stroke="#3F3F46" stroke-width="1"/>
+    <text x="648" y="47" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20" font-weight="700" fill="#34D399">JSONB</text>
+    <text x="732" y="38" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="20" font-weight="700" fill="#F8FAFC">文档与快照同事务提交</text>
+    <text x="732" y="66" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="18" fill="#A1A1AA">before / after 整份快照，每步随时可撤销</text>
+  </g>
+</svg>

@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="380" viewBox="0 0 1200 380"
+     role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">核心工程设计：存结构不存像素 与 单契约三端消费</title>
+  <desc id="arch-desc">左侧深色模块说明 LayerDocument JSONB 作为唯一真相源驱动前端 Konva 合成与快照式撤销；右侧浅色模块说明 27 个原子工具通过单一 Pydantic Model 同时派生服务端校验、LLM Schema 与前端表单元数据。</desc>
+
+  <!-- Outer Frame -->
+  <rect x="1" y="1" width="1198" height="378" rx="20" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Left Half: Dark Stage Theme — Document-as-Truth + Snapshot Undo -->
+  <g id="panel-doc-truth" transform="translate(28 26)">
+    <rect x="0" y="0" width="556" height="328" rx="16" fill="#131417" stroke="#282A30" stroke-width="1.5"/>
+
+    <text x="28" y="44" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="26" font-weight="800" fill="#F8FAFC">存结构，不存像素</text>
+    <text x="28" y="74" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="18" fill="#A1A1AA">唯一真相源在数据库，像素在画布实时合成</text>
+
+    <!-- Top Source Box: LayerDocument JSONB -->
+    <rect x="28" y="98" width="500" height="72" rx="12" fill="#1C1D22" stroke="#3B82F6" stroke-width="1.6"/>
+    <text x="48" y="128" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20" font-weight="700" fill="#93C5FD">LayerDocument (JSONB)</text>
+    <text x="48" y="156" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="18" fill="#E4E4E7">图层顺序 · 位置旋转 · 裁剪框 · 11 参数调色 · 文字</text>
+
+    <!-- Explicit Downward Arrows -->
+    <line x1="156" y1="170" x2="156" y2="204" stroke="#60A5FA" stroke-width="2.2"/>
+    <polygon points="156,214 149,202 163,202" fill="#60A5FA"/>
+    <line x1="400" y1="170" x2="400" y2="204" stroke="#60A5FA" stroke-width="2.2"/>
+    <polygon points="400,214 393,202 407,202" fill="#60A5FA"/>
+
+    <!-- Bottom Left: Konva Render -->
+    <rect x="28" y="216" width="240" height="86" rx="12" fill="#1C1D22" stroke="#282A30" stroke-width="1.3"/>
+    <text x="46" y="250" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="20" font-weight="700" fill="#F8FAFC">Konva 实时合成</text>
+    <text x="46" y="280" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="18" fill="#A1A1AA">离屏调色保留 Alpha</text>
+
+    <!-- Bottom Right: Snapshot Undo -->
+    <rect x="288" y="216" width="240" height="86" rx="12" fill="#1C1D22" stroke="#282A30" stroke-width="1.3"/>
+    <text x="306" y="250" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="20" font-weight="700" fill="#34D399">整文档快照撤销</text>
+    <text x="306" y="280" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="18" fill="#A1A1AA">存 before/after 不反推</text>
+  </g>
+
+  <!-- Right Half: Light Engineering Paper Theme — One Contract, Three Consumers -->
+  <g id="panel-contract" transform="translate(616 26)">
+    <rect x="0" y="0" width="556" height="328" rx="16" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+
+    <text x="28" y="44" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="26" font-weight="800" fill="#0F1419">契约先行：一份定义三处消费</text>
+    <text x="28" y="74" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="18" fill="#536471">27 个原子工具统一注册，彻底杜绝前后端漂移</text>
+
+    <!-- Top Single Source Box: Pydantic Model -->
+    <rect x="28" y="98" width="500" height="72" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
+    <text x="48" y="128" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20" font-weight="700" fill="#1D4ED8">Pydantic Params Model</text>
+    <text x="48" y="156" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="18" fill="#334155">唯一入参定义 · agent_hidden 隔离内部 UUID</text>
+
+    <!-- 3 Explicit Downward Arrows -->
+    <line x1="106" y1="170" x2="106" y2="204" stroke="#2563EB" stroke-width="2.2"/>
+    <polygon points="106,214 99,202 113,202" fill="#2563EB"/>
+    <line x1="278" y1="170" x2="278" y2="204" stroke="#2563EB" stroke-width="2.2"/>
+    <polygon points="278,214 271,202 285,202" fill="#2563EB"/>
+    <line x1="450" y1="170" x2="450" y2="204" stroke="#2563EB" stroke-width="2.2"/>
+    <polygon points="450,214 443,202 457,202" fill="#2563EB"/>
+
+    <!-- Consumer 1 -->
+    <rect x="28" y="216" width="156" height="86" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+    <text x="106" y="250" text-anchor="middle" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="20" font-weight="700" fill="#0F1419">服务端校验</text>
+    <text x="106" y="280" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="16" fill="#536471">422 精确报错</text>
+
+    <!-- Consumer 2 -->
+    <rect x="200" y="216" width="156" height="86" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+    <text x="278" y="250" text-anchor="middle" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="20" font-weight="700" fill="#0F1419">LLM Schema</text>
+    <text x="278" y="280" text-anchor="middle" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="16" fill="#536471">无幻觉调用</text>
+
+    <!-- Consumer 3 -->
+    <rect x="372" y="216" width="156" height="86" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+    <text x="450" y="250" text-anchor="middle" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="20" font-weight="700" fill="#0F1419">前端动态表单</text>
+    <text x="450" y="280" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="16" fill="#536471">/api/tools</text>
+  </g>
+</svg>
