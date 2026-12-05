@@ -180,3 +180,9 @@ graph-canvas-ai/
 - [`backend/README.md`](backend/README.md) — 后端分层、27 工具契约、Provider 协议与观测架构
 - [`frontend/README.md`](frontend/README.md) — 前端领域层、Konva 调色原理、路由设计与本地命令
 - [`design-system/graph-canvas-ai/MASTER.md`](design-system/graph-canvas-ai/MASTER.md) — 语义 Color Token 与三档桌面分辨率规范
+
+---
+
+<p align="center">
+  <a href="https://github.com/oil-oil/beautify-github-readme"><img src="./assets/readme/made-with-beautify.svg" width="300" alt="README made with beautify-github-readme"></a>
+</p>
