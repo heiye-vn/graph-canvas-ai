@@ -124,7 +124,7 @@ export default function RunHistoryItem({
             {isActive ? (
               <LoadingOutlined className="text-brand text-lg" />
             ) : run.cover_url ? (
-              <img src={run.cover_url} alt="" className="size-full object-cover" />
+              <img src={run.cover_url} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
             ) : (
               <PictureOutlined className="text-muted text-lg" />
             )}
@@ -280,8 +280,8 @@ export default function RunHistoryItem({
                     key={asset.id}
                     className="group relative rounded-lg border border-line bg-paper overflow-hidden shadow-2xs"
                   >
-                    <img src={asset.url} alt="" className="w-full aspect-square object-cover" />
-                    <div className="absolute inset-0 bg-dark/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center p-2">
+                    <img src={asset.url} alt="" loading="lazy" decoding="async" className="w-full aspect-square object-cover" />
+                    <div className="absolute inset-0 bg-dark/60 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex items-center justify-center p-2">
                       <Button
                         size="small"
                         type="primary"

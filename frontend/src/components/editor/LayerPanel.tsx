@@ -123,6 +123,7 @@ export default function LayerPanel({
                       onChange={(e) => setDraftName(e.target.value)}
                       onBlur={() => commitRename(layer)}
                       onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
                         if (e.key === 'Enter') e.currentTarget.blur()
                         if (e.key === 'Escape') setEditingId(null)
                       }}

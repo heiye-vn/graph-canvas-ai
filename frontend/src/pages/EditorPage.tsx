@@ -479,7 +479,7 @@ export default function EditorPage() {
   const healedFailures = useRef<string | null>(null);
   useEffect(() => {
     if (failed.length === 0) return;
-    const key = [...failed].sort().join(",");
+    const key = failed.toSorted().join(",");
     if (healedFailures.current === key) return;
     healedFailures.current = key;
     void queryClient.invalidateQueries({ queryKey: ["session", sessionId] });

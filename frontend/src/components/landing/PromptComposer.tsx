@@ -33,6 +33,7 @@ export default function PromptComposer() {
     <div className="bg-paper border-line rounded-card border p-4 shadow-card">
       <Input.TextArea
         value={prompt}
+        aria-label="画面描述"
         onChange={(e) => setPrompt(e.target.value)}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return

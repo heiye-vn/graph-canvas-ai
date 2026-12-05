@@ -236,11 +236,11 @@ export default function CreatePage() {
           onKeyDown={handleKeyDown}
           rows={3}
           placeholder="描述你想要的画面，例如：白色陶瓷马克杯放在浅木色桌面，晨光从左侧照入。回车生成，Shift+Enter 换行"
-          className="w-full resize-none border-none bg-transparent p-0 text-sm text-ink-800 placeholder-ink-400 outline-none leading-relaxed"
+          className="textarea-auto-grow min-h-[3lh] max-h-[10lh] w-full resize-none border-none bg-transparent p-0 text-sm text-ink-800 placeholder-ink-400 outline-none leading-relaxed"
         />
 
         {/* 商业灵感推荐栏 */}
-        <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1 pt-2.5 border-t border-soft scrollbar-none">
+        <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1 pt-2.5 border-t border-soft scrollbar-none scroll-fade-x">
           <span className="flex items-center gap-1 text-xs font-semibold text-brand bg-brand-soft px-2 py-0.5 rounded shrink-0">
             <ThunderboltOutlined className="text-xs" />
             灵感推荐

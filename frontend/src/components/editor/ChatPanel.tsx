@@ -519,6 +519,7 @@ export default function ChatPanel({
           <textarea
             ref={inputRef}
             value={input}
+            aria-label="编辑指令"
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)
@@ -531,7 +532,7 @@ export default function ChatPanel({
             placeholder="说明要怎么改，例如：去背景再水平翻转"
             disabled={busy}
             rows={2}
-            className="w-full resize-none border-none bg-transparent p-0 text-[13px] leading-relaxed text-ink-800 placeholder-ink-400 outline-none"
+            className="textarea-auto-grow min-h-[2.5lh] max-h-[8lh] w-full resize-none border-none bg-transparent p-0 text-[13px] leading-relaxed text-ink-800 placeholder-ink-400 outline-none"
           />
           <div className="mt-1.5 flex items-center justify-between border-t border-soft pt-2">
             <span className="text-xs text-muted">

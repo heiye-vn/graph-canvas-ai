@@ -220,22 +220,45 @@
       animation-duration: revert !important;
       animation-iteration-count: revert !important;
     }
+
+    /* 滚动驱动的边缘渐隐仅随滚动位置更新，不是自动播放动效，保留其时间线映射。 */
+    .scroll-fade-x {
+      animation-duration: auto !important;
+    }
   }
 
-  /* 细致专业级滚动条 */
-  ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+  /* 细致专业级滚动条：优先使用标准 scrollbar-width / scrollbar-color（跨 Chromium / Firefox / Safari），
+     仅在不支持 scrollbar-color 的旧版 WebKit 引擎下回退到 ::-webkit-scrollbar。
+     滑块采用 ink-400（对白底 ≥ 3:1，满足 WCAG 1.4.11 非文字对比度；在深色画布底上同样清晰）。 */
+  :root {
+    --scrollbar-thumb: var(--color-ink-400);
+    --scrollbar-thumb-hover: var(--color-ink-500);
+    --scrollbar-track: transparent;
   }
-  ::-webkit-scrollbar-track {
-    background: transparent;
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   }
-  ::-webkit-scrollbar-thumb {
-    background: var(--color-line-strong);
-    border-radius: 4px;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    background: #94a3b8;
+
+  @supports not (scrollbar-color: auto) {
+    * {
+      scrollbar-width: auto;
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: var(--scrollbar-track);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: var(--scrollbar-thumb-hover);
+    }
   }
 }
 
@@ -386,6 +409,57 @@ html a[disabled] {
 }
 .scrollbar-none::-webkit-scrollbar {
   display: none;
+}
+
+/* 横向隐藏滚动条的可滚动提示：用 CSS 滚动驱动动画在两端生成动态渐隐遮罩，
+   不溢出时自动隐藏，且使用 subtract mask 保留聚焦态外侧焦点环。 */
+@property --scroll-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --scroll-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes scroll-fade-reveal-start {
+  to {
+    --scroll-fade-start: var(--scroll-fade-size);
+  }
+}
+
+@keyframes scroll-fade-hide-end {
+  from {
+    --scroll-fade-end: var(--scroll-fade-size);
+  }
+}
+
+@supports (animation-timeline: scroll(self inline)) {
+  .scroll-fade-x {
+    --scroll-fade-size: 2rem;
+    scroll-padding-inline: var(--scroll-fade-size);
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to right, black, transparent) 0 0 / var(--scroll-fade-start) 100% no-repeat no-clip,
+      linear-gradient(to right, transparent, black) 100% 0 / var(--scroll-fade-end) 100% no-repeat no-clip;
+    animation:
+      scroll-fade-reveal-start linear both,
+      scroll-fade-hide-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range:
+      0 var(--scroll-fade-size),
+      calc(100% - var(--scroll-fade-size)) 100%;
+  }
+}
+
+/* 渐进增强：支持 field-sizing 的现代浏览器让多行输入框随内容纵向自适应，
+   不支持时自动回退到原生 rows 定高滚动。 */
+.textarea-auto-grow {
+  field-sizing: content;
+  height: auto;
 }
 
 /* 悬浮层入场：透明度 + 轻微上浮。

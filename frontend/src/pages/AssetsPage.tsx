@@ -148,6 +148,7 @@ export default function AssetsPage() {
             <button
               key={item.key}
               type="button"
+              aria-pressed={active}
               onClick={() => setFilter(item.key)}
               className={`flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs transition-colors ${
                 active

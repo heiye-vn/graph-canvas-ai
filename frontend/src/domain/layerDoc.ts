@@ -95,7 +95,7 @@ export interface LayerDocument {
 
 /** 从最上层到最底层 —— 图层面板渲染与「按名查找」都用这个顺序。 */
 export function topDown(doc: LayerDocument): Layer[] {
-  return [...doc.layers].reverse()
+  return doc.layers.toReversed()
 }
 
 /** 默认图层：最上层**可见**的 image 层。文字/形状层没有像素来源，不作默认目标。 */

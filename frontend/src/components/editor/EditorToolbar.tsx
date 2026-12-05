@@ -68,7 +68,7 @@ const PRIMARY_ACTIONS: {
 
 function TB({
   children,
-  active = false,
+  active,
   disabled = false,
   title,
   onClick,
@@ -84,6 +84,7 @@ function TB({
       <button
         type="button"
         disabled={disabled}
+        aria-pressed={active}
         onClick={onClick}
         className={`h-7 shrink-0 cursor-pointer rounded px-2 text-xs font-normal transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-40 ${
           active
@@ -178,7 +179,7 @@ export default function EditorToolbar({
       </div>
 
       {/* 中：主工具条 / 裁剪比例。只按内容取宽（不 flex-1），紧跟标题 */}
-      <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto scrollbar-none">
+      <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto scrollbar-none scroll-fade-x">
         {cropping ? (
           <>
             {/* 比例组用胶囊样式：选中的那个才是白底 */}
@@ -187,6 +188,7 @@ export default function EditorToolbar({
                 <button
                   key={item.value}
                   type="button"
+                  aria-pressed={cropRatio === item.value}
                   onClick={() => onCropRatio(item.value)}
                   title={item.value === 'free' ? '自由裁剪' : `按 ${item.label} 比例裁剪`}
                   className={`h-6 cursor-pointer rounded px-2 text-xs transition-colors ${
@@ -276,6 +278,7 @@ export default function EditorToolbar({
           <button
             type="button"
             disabled={!canCompare}
+            aria-pressed={compare}
             onClick={onToggleCompare}
             className={`flex h-7 cursor-pointer items-center rounded px-2 text-xs font-normal transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
               compare ? 'bg-brand text-paper' : 'text-ink-600 hover:bg-soft hover:text-dark'

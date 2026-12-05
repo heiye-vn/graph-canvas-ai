@@ -235,6 +235,7 @@ function SessionExport({ sessionId }: { sessionId: string }) {
                 <button
                   key={ratio}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => toggleRatio(ratio)}
                   className={`flex cursor-pointer flex-col items-start gap-1 rounded-md border px-3 py-2.5 text-left transition-colors ${
                     active
@@ -317,6 +318,7 @@ function SessionExport({ sessionId }: { sessionId: string }) {
                   <button
                     key={item.id}
                     type="button"
+                    aria-pressed={checked}
                     onClick={() => toggleItem(item.id)}
                     className={`group relative cursor-pointer overflow-hidden rounded-md border bg-canvas transition-all ${
                       checked
@@ -327,6 +329,8 @@ function SessionExport({ sessionId }: { sessionId: string }) {
                     <img
                       src={item.url}
                       alt={`${item.width}×${item.height}`}
+                      loading="lazy"
+                      decoding="async"
                       className="aspect-square w-full object-contain"
                     />
                     <span

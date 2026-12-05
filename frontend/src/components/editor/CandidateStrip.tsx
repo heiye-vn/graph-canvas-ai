@@ -37,7 +37,7 @@ export default function CandidateStrip({
 
       <div className="h-4 w-px bg-stage-800 shrink-0" />
 
-      <div className="flex items-center gap-2.5 overflow-x-auto py-0.5 min-w-0 scrollbar-none">
+      <div className="flex items-center gap-2.5 overflow-x-auto p-0.5 min-w-0 scrollbar-none scroll-fade-x">
         {candidates.length === 0 ? (
           <div className="flex items-center gap-2 px-3 py-1.5 rounded bg-stage-900 border border-stage-800 text-stage-muted text-xs">
             <span>当前画布暂无图像层</span>
@@ -76,6 +76,8 @@ export default function CandidateStrip({
                       <img
                         src={url}
                         alt={layer.name}
+                        loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                       />
                     ) : (

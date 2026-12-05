@@ -142,6 +142,7 @@ export default function TextStylePanel({
               }}
               onBlur={() => commitFontSize(fontSize)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
                 if (e.key === 'Enter') e.currentTarget.blur()
               }}
               className="w-12 rounded border border-transparent bg-transparent px-1 text-right font-mono text-xs text-ink-700 hover:border-line focus:border-brand-400 focus:bg-paper focus:outline-none"
