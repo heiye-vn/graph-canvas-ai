@@ -478,6 +478,60 @@ html a[disabled] {
 .animate-float-in {
   animation: float-in 200ms ease-out both;
 }
+
+/* 落地页深色画布点阵纹理，与编辑器沉浸式舞台保持同源质感 */
+.landing-stage-dots {
+  background-color: var(--color-stage);
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+/* 落地页浅色画廊顶部极淡环境光，避免大面积惨白同时不干扰商品原色 */
+.landing-hero-ambient {
+  background-image:
+    radial-gradient(64% 58% at 18% 0%, rgba(37, 99, 235, 0.07) 0%, transparent 72%),
+    radial-gradient(50% 50% at 84% 8%, rgba(99, 102, 241, 0.06) 0%, transparent 70%);
+}
+
+/* Before / After 原生 range 滑块：保留浏览器原生指针/触摸/键盘无障碍能力，视觉轨道交由外层对比图呈现 */
+.landing-compare-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  cursor: ew-resize;
+}
+.landing-compare-range::-webkit-slider-runnable-track {
+  height: 100%;
+  background: transparent;
+  border: 0;
+}
+.landing-compare-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 44px;
+  height: 100%;
+  background: transparent;
+  border: 0;
+}
+.landing-compare-range::-moz-range-track {
+  height: 100%;
+  background: transparent;
+  border: 0;
+}
+.landing-compare-range::-moz-range-thumb {
+  width: 44px;
+  height: 100%;
+  background: transparent;
+  border: 0;
+}
+.landing-compare-range:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: -2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-float-in {
     animation: none;

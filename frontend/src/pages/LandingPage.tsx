@@ -21,7 +21,7 @@ export default function LandingPage() {
   }, [])
 
   return (
-    <div className="min-h-dvh">
+    <div className="bg-paper text-ink min-h-dvh overflow-x-clip">
       <LandingHeader />
       <main>
         <LandingHero />
