@@ -419,10 +419,6 @@ export default function MetricsPage() {
           </div>
         )}
       </section>
-
-      <p className="text-muted m-0 text-center text-xs">
-        拒绝率、Prompt 版本等研发指标已移到内部看板，不再对使用者展示。
-      </p>
     </div>
   )
 }
